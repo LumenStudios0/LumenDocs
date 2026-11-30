@@ -65,7 +65,7 @@ The online dashboard shows your server's live map, 3D follow cam, incident repla
 1. Own a Gladiator license and sign in on lumenstudio.fyi with the same Discord account.
 2. Open **Account → Plugin dashboards → Gladiator** once. This links your license key to your dashboard.
 3. In `plugins/Gladiator/config.yml` set `dashboard.enabled: true` and restart. With `dashboard.link-by-license: true` (the default) the plugin links itself using your `license-key`; you do not paste a token. You can still paste a token in `dashboard.token`.
-4. Remote actions are off until you enable them under `dashboard.remote-actions`: `enabled`, `kick-and-message`, `inventory`, `console-commands`, `punishments` (ban/mute) and `spectate`. Dangerous console commands stay blocked through `blocked-commands`.
+4. Remote actions are off until you enable them under `dashboard.remote-actions`: `enabled`, `kick-and-message`, `inventory`, `console-commands`, `punishments` (ban/mute), `spectate` and `modules` (edit modules and settings from the website). Dangerous console commands stay blocked through `blocked-commands`.
 
 ### Trusted users and roles
 
@@ -74,3 +74,27 @@ Owners can add trusted users by Discord username (they need a Lumen account) and
 ### Player reports
 
 Players file reports with `/report <player> <reason>` (permission `gladiator.report`, on by default). Reports are rate limited (`reports.cooldown-seconds`, `reports.max-per-hour`). Staff with `gladiator.reports.receive` get a chat alert, `/gladiator reports` or the Player Reports button in the dashboard opens the in-game list (`gladiator.reports.view`), where `gladiator.reports.manage` lets them investigate, resolve or dismiss, and `gladiator.reports.teleport` lets them teleport to the player. The same reports appear in the web dashboard's Reports tab and stay in sync.
+
+
+### Module controls on the website
+
+The **Modules** tab (advanced section) lists every Gladiator module. Staff with the `modules.edit` permission can turn modules on or off, change the response (alert, warn, kick, temp-ban, ban), points and staff alerts, and edit each module's numeric settings. Everything is range-checked by the plugin and written to its config files, so a bad value is rejected instead of breaking the server. The tab needs `dashboard.remote-actions.enabled: true` and `dashboard.remote-actions.modules: true` in `config.yml`. Staff with only `modules.view` (the Senior moderator preset) can look but not change anything.
+
+The same tab edits the **xray ore list**: which ores raise mining alerts, their weights, the time window, threshold and cooldown, plus which ores are used as decoys in the Overworld and Nether.
+
+## Anti-Xray, decoys and line of sight
+
+Anti-Xray works in layers. Ores that are buried in rock (no air next to them) are never sent to the player, so an xray client has nothing to show. Ores that are exposed to a cave are revealed only when the player has a clear line of sight to them, within `modules.antixray.reveal-distance` blocks.
+
+**Decoy ores and chests** are fake blocks sent only to each player's screen, buried in solid rock below `decoys.max-y`. The real world never changes and legitimate players cannot see them. A cheater with xray sees them and tunnels toward them. Gladiator counts three kinds of evidence: staring at a hidden decoy through rock, starting to mine one, and breaking one. It also flags players whose recent mining is mostly valuable ore (`ore-ratio`). Evidence has to reach `evidence-threshold` before a flag is raised, so one lucky break never flags an honest miner. Tune the number of decoys with `decoys.ores-per-player` and `decoys.chests-per-player`, or switch them off with `decoys.enabled: false`.
+
+## Freecam
+
+A server cannot read a client's camera, so Gladiator uses two server-visible tells: interacting with blocks far outside the player's reach, and repeatedly clicking blocks that are nowhere near where the player's own view is pointing (`view-check`). When freecam is flagged, the player's screen is blacked out with blindness and darkness for `blackout.seconds`, which makes the detached camera useless. Both can be tuned or disabled in `anticheat.yml` under `checks.freecam`.
+
+## Fewer false alerts, quieter console
+
+- Sweeping and thorns damage no longer count towards kill aura or reach. Reach allows for ping and target movement, and kill aura and aim need repeated hits instead of a single one.
+- Repeated identical flags are collapsed in the console (`notifications.console-throttle-seconds`) and in staff chat (`notifications.alert-throttle-seconds`, shown as x3). Kicks and bans are never delayed by this.
+- **Adaptive tuning** (`adaptive:` in `config.yml`) learns from your server. Movement and combat checks pause while TPS is low or a player's ping is very high, a check that suddenly flags many players at once is paused for a while and staff are told, a check that staff keep marking as a false positive needs repeat evidence, and repeat offenders gain weight.
+- Anti-ESP uses several body points, an always-visible radius and a short grace period, so players no longer pop in around corners.

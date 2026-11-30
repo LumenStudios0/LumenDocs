@@ -169,7 +169,7 @@ const newRole = ref('')
 const LABELS: Record<string, string> = {
   'map.view': 'Live map', 'follow.view': 'Follow cam', 'alerts.view': 'Alerts', 'incidents.view': 'Incident replays', 'ai.use': 'AI analysis',
   'profiles.view': 'Player profiles', 'notes.manage': 'Notes & watchlist', 'analytics.view': 'Heatmap, trends, health', 'inventory.view': 'View inventories',
-  'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick', 'players.message': 'Message', 'players.mute': 'Mute', 'players.ban': 'Ban', 'players.spectate': 'Spectate', 'command.run': 'Console commands',
+  'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick', 'players.message': 'Message', 'players.mute': 'Mute', 'players.ban': 'Ban', 'players.spectate': 'Spectate', 'modules.view': 'View modules', 'modules.edit': 'Edit modules', 'command.run': 'Console commands',
 }
 async function loadRoles() {
   try { rolesData.value = await api<any>('/plugin-dashboard/gladiator/roles') } catch (reason) { fail(reason) }

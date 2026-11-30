@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
 import PdIcon from './PdIcon.vue'
 import PdStaff from './PdStaff.vue'
+import PdModules from './PdModules.vue'
 
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
 type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
@@ -26,6 +27,7 @@ const TAB_DEFS = [
   { name: 'Console', icon: 'terminal', perm: 'actions', group: 'main' },
   { name: 'Analytics', icon: 'heat', perm: 'analytics.view', group: 'advanced' },
   { name: 'AI summaries', icon: 'spark', perm: 'ai.use', group: 'advanced' },
+  { name: 'Modules', icon: 'shield', perm: 'modules.view', group: 'advanced' },
   { name: 'Roles', icon: 'key', perm: 'servers.manage', group: 'advanced' },
   { name: 'Trusted users', icon: 'shield', perm: 'trusted.manage', group: 'advanced' },
   { name: 'Servers', icon: 'server', perm: 'servers.manage', group: 'advanced' },
@@ -41,6 +43,7 @@ const PERM_LABELS: Record<string, string> = {
   'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
   'players.message': 'Message players', 'command.run': 'Run console commands', 'profiles.view': 'Player profiles', 'notes.manage': 'Case notes & watchlist',
   'analytics.view': 'Heatmap, trends & health', 'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'players.mute': 'Mute players', 'players.ban': 'Ban players', 'players.spectate': 'Teleport spectate',
+  'modules.view': 'View module settings', 'modules.edit': 'Edit modules, settings & ore lists',
 }
 
 const tab = ref<string>('Overview')
@@ -722,6 +725,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
         <div class="pd-main">
           <p v-if="error" class="pd-error">{{ error }}</p>
 
+          <PdModules v-if="server && tab === 'Modules'" :base="base" :perms="server.perms || []" />
           <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
 
           <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries'].includes(tab)" class="pd-stats">
