@@ -93,6 +93,7 @@ export default defineConfig({
             { text: 'Coupons', link: '/account/coupons' },
             { text: 'Member directory', link: '/members/' },
             { text: 'My profile', link: '/account/profile' },
+            { text: 'Plugin dashboards', link: '/account/plugin-dashboards/' },
             { text: 'Plugin trial requests', link: '/account/trials' },
             { text: 'Account settings', link: '/account/settings' },
             { text: 'My tickets', link: '/account/tickets' },

@@ -16,6 +16,8 @@ import MemberIdentity from './MemberIdentity.vue'
 import AccountLicenseOverview from './AccountLicenseOverview.vue'
 import AccountSettings from './AccountSettings.vue'
 import AdminDashboard from './AdminDashboard.vue'
+import PluginDashboard from './PluginDashboard.vue'
+import PluginDashboardsHub from './PluginDashboardsHub.vue'
 import DocsAssistant from './DocsAssistant.vue'
 import HomeExperience from './HomeExperience.vue'
 import CommunityWorkspace from './CommunityWorkspace.vue'
@@ -41,6 +43,8 @@ export default {
     app.component('AccountProductCatalog', AccountProductCatalog)
     app.component('AccountConnectedServers', AccountConnectedServers)
     app.component('AccountDashboard', AccountDashboard)
+    app.component('PluginDashboard', PluginDashboard)
+    app.component('PluginDashboardsHub', PluginDashboardsHub)
     app.component('LoyaltyCenter', LoyaltyCenter)
     app.component('LumenPoints', LumenPoints)
     app.component('PointsShop', PointsShop)
@@ -88,6 +92,7 @@ export default {
         { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', icon: 'm12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8M12 13v9' },
         { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', icon: 'M3 4h18v16H3zM3 9h18M9 9v11' },
         { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-3a8 8 0 0 1 16 0v3' },
+        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', icon: 'M3 4h18v16H3zM7 15l3-4 3 2 4-5' },
         { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', icon: 'M12 3v9l6 3M5 5a9 9 0 1 0 14 0' },
         { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', icon: 'M4 4h16v16H4zM7 8h10M7 12h10M7 16h6' },
         { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', icon: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z' },
