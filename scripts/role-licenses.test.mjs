@@ -106,3 +106,21 @@ test('maps roles by normalised name and honours explicit overrides', () => {
   assert.deepEqual([...mapRolesToProducts(roles, products)], [['1', 'lumenduels']])
   assert.deepEqual([...mapRolesToProducts(roles, products, { VIP: 'gladiator' })].sort(), [['1', 'lumenduels'], ['3', 'gladiator']])
 })
+
+test('claim button checks one member, grants once and rate limits repeat clicks', async t => {
+  const { env, grants } = await fixture(t, { members: [] })
+  const original = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    if (url.includes('/guilds/G1/members/')) return new Response(JSON.stringify({ user: { id: A }, roles: ['r1', 'r2'] }), { status: 200 })
+    return original(input, init)
+  }
+  const { claimRoleLicensesForMember } = await import('../worker/role-licenses.js')
+  const first = await claimRoleLicensesForMember(env, A)
+  assert.equal(first.status, 'granted')
+  assert.deepEqual(first.granted, ['Gladiator'])
+  const second = await claimRoleLicensesForMember(env, A)
+  assert.equal(second.status, 'cooldown')
+  assert.equal(grants.length, 1)
+  assert.equal((await claimRoleLicensesForMember(env, 'abc')).status, 'unavailable')
+})

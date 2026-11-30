@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { getDiscordSession } from './discord-session'
 import { accountRequest, LicenseApiError } from './licensing-api'
 import { visibleServiceError, licenseServiceNotice } from './service-errors'
@@ -24,6 +24,40 @@ const loading = ref(true)
 const connecting = ref(false)
 const copying = ref(false)
 const message = ref('')
+const roleBusy = ref(false)
+const roleNote = ref('')
+const roleError = ref(false)
+const nextCheckMs = ref(0)
+const now = ref(Date.now())
+let clock = 0
+// The server checks Discord roles at every 5 minute mark, so the timer counts down to the next one.
+const FIVE_MINUTES = 5 * 60 * 1000
+const countdown = computed(() => {
+  const left = Math.max(0, nextCheckMs.value - now.value)
+  const total = Math.ceil(left / 1000)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+})
+function scheduleNext() { nextCheckMs.value = Math.ceil((Date.now() + 1000) / FIVE_MINUTES) * FIVE_MINUTES }
+async function claimRoleLicenses() {
+  if (roleBusy.value) return
+  roleBusy.value = true
+  roleNote.value = ''
+  roleError.value = false
+  try {
+    const result = await accountRequest<{ status: string; granted?: string[]; retryAfter?: number }>('/account/role-licenses', { method: 'POST' })
+    if (result.status === 'granted') {
+      roleNote.value = `Done! You now have ${(result.granted || []).join(', ') || 'your license'}.`
+      window.dispatchEvent(new Event('lumen-license-refresh'))
+    } else if (result.status === 'existing') roleNote.value = 'You already have every license your Discord roles unlock.'
+    else if (result.status === 'none') roleNote.value = 'No product role found on your Discord account yet. Ask staff if you think this is wrong.'
+    else if (result.status === 'not_in_server') roleNote.value = 'You are not in the Lumen Discord server with this account.'
+    else if (result.status === 'cooldown') roleNote.value = `Please wait ${result.retryAfter ?? 30} seconds before checking again.`
+    else { roleNote.value = 'The role check is not available right now. It runs automatically every 5 minutes.'; roleError.value = true }
+  } catch (error) {
+    roleNote.value = error instanceof LicenseApiError ? error.message : 'Could not reach the license service. Try again soon.'
+    roleError.value = true
+  } finally { roleBusy.value = false }
+}
 const errorMessage = ref('')
 let lastToken = ''
 
@@ -213,6 +247,8 @@ async function refreshKey() {
 }
 
 onMounted(async () => {
+  scheduleNext()
+  clock = window.setInterval(() => { now.value = Date.now(); if (now.value >= nextCheckMs.value) scheduleNext() }, 1000)
   window.addEventListener('lumen-discord-user', handleSession)
   window.addEventListener('lumen-license-refresh', refreshKey)
   const token = readSession()
@@ -226,6 +262,7 @@ onMounted(async () => {
   loading.value = false
 })
 onUnmounted(() => {
+  window.clearInterval(clock)
   window.removeEventListener('lumen-discord-user', handleSession)
   window.removeEventListener('lumen-license-refresh', refreshKey)
 })
@@ -259,6 +296,14 @@ onUnmounted(() => {
 
     <div class="claim-key-card">
       <div class="claim-card-header"><span class="claim-card-icon">✦</span><span><b>SHARED LICENSE</b><small>One key for your Lumen plugins</small></span><i /></div>
+      <div class="claim-role">
+        <div class="claim-role-row">
+          <span class="claim-role-timer" title="Licenses from Discord roles are checked automatically every 5 minutes"><i aria-hidden="true" /> Next automatic check <b>{{ countdown }}</b></span>
+          <button class="claim-role-button" type="button" :disabled="roleBusy" @click="claimRoleLicenses">{{ roleBusy ? 'Checking your roles…' : 'Claim my licenses' }}</button>
+        </div>
+        <p v-if="roleNote" :class="roleError ? 'claim-role-error' : 'claim-role-note'" :role="roleError ? 'alert' : 'status'">{{ roleNote }}</p>
+        <p v-else class="claim-role-hint">Got a product role on the Lumen Discord? Claim it now instead of waiting.</p>
+      </div>
       <div v-if="licenseKey" class="claim-key-content">
         <label for="lumen-shared-license-key">Your Lumen license key</label>
         <div class="claim-key-field">
@@ -280,6 +325,19 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.claim-role { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid rgb(168 85 247 / 30%); border-radius: 14px; background: rgb(124 58 237 / 10%); }
+.claim-role-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.claim-role-timer { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--vp-c-text-2); }
+.claim-role-timer b { font-variant-numeric: tabular-nums; color: var(--vp-c-text-1); font-size: 14px; }
+.claim-role-timer i { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 8px #4ade80; animation: claim-role-pulse 1.6s ease-in-out infinite; }
+.claim-role-button { padding: 8px 14px; border: 0; border-radius: 10px; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; background: linear-gradient(135deg, #7c3aed, #c026d3); box-shadow: 0 6px 18px rgb(168 85 247 / 35%); transition: transform .15s, filter .15s; }
+.claim-role-button:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.1); }
+.claim-role-button:disabled { opacity: .6; cursor: progress; }
+.claim-role-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.claim-role-hint, .claim-role-note, .claim-role-error { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
+.claim-role-hint { color: var(--vp-c-text-3); } .claim-role-note { color: #86efac; } .claim-role-error { color: #fca5a5; }
+@keyframes claim-role-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .claim-role-timer i { animation: none; } }
 .claim-link-discord { display: inline-block; margin-bottom: 14px; color: var(--vp-c-brand-1); font-size: 13px; font-weight: 600; }
 .claim-oauth { display: block; margin-top: 12px; color: var(--vp-c-text-2); font-size: 11px; text-decoration: underline; cursor: pointer; }
 .claim-oauth:disabled { opacity: .5; cursor: not-allowed; }
