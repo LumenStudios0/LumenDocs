@@ -1,4 +1,5 @@
 import { handleCommunity, runCommunityChecks } from './community.js'
+import { handlePluginDashboard, cleanupPluginDashboard } from './plugin-dashboard.js'
 import { adminPermission, getAdminRole, getStaffMembers, hasPermission, higherStaffRecipients, rememberMember, resolveAccess, websiteAdminApi } from './access-control.js'
 import { claimDiscordPurchases, submitBuiltByBitClaim } from './builtbybit.js'
 import { handleProductTools } from './product-tools.js'
@@ -1208,6 +1209,15 @@ export default {
       }
     }
 
+    if (path.startsWith('/plugin/') || path.startsWith('/plugin-dashboard')) {
+      try {
+        return await handlePluginDashboard(request, env, origin, path, { respond, verifyLoginToken })
+      } catch (error) {
+        console.error('Plugin dashboard request failed:', error instanceof Error ? error.message : 'Unknown error')
+        return respond({ error: 'The plugin dashboard is temporarily unavailable.' }, 503, origin)
+      }
+    }
+
     if (path.startsWith('/studio/')) {
       try {
         if (path === '/studio/staff/assistant') return await staffAssistant(request, env, origin, { respond, verifyLoginToken })
@@ -1373,6 +1383,7 @@ export default {
   async scheduled(_event, env, context) {
     context.waitUntil(Promise.all([
       runCommunityChecks(env).catch(() => undefined),
+      cleanupPluginDashboard(env).catch(error => console.error('Plugin dashboard cleanup failed:', error instanceof Error ? error.message : 'Unknown error')),
       backfillMemberPoints(env).catch(error => console.error('Lumen Points backfill failed:', error instanceof Error ? error.message : 'Unknown error')),
       reconcileShopCoupons(env).catch(error => console.error('Points shop reconciliation failed:', error instanceof Error ? error.message : 'Unknown error')),
     ]))
