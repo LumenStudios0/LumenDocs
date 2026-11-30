@@ -11,6 +11,7 @@ type IncidentRow = { id: string; playerUuid: string; player: string; check: stri
 type Incident = IncidentRow & { world: string; frames: number[][]; events: any[][]; ai: string | null }
 
 const tabs = ['Live map', 'Follow cam', 'Incidents', 'Alerts', 'Servers'] as const
+const tabIcons: Record<string, string> = { 'Live map': '🗺️', 'Follow cam': '🎥', Incidents: '🎞️', Alerts: '🚨', Servers: '🖥️' }
 const tab = ref<(typeof tabs)[number]>('Live map')
 const loading = ref(true)
 const error = ref('')
@@ -25,7 +26,6 @@ const incident = ref<Incident | null>(null)
 const watchId = ref('')
 const aiText = ref('')
 const aiBusy = ref(false)
-const newName = ref('')
 const newToken = ref('')
 const busy = ref(false)
 const gladiator = computed(() => plugins.value.find(plugin => plugin.id === 'gladiator'))
@@ -34,6 +34,7 @@ const watched = computed(() => players.value.find(player => player.u === watchId
 const worlds = computed(() => [...new Set(players.value.map(player => player.w))])
 const world = ref('')
 
+let autoTried = false
 let pollTimer: number | undefined
 let raf = 0
 let polling = false
@@ -53,6 +54,10 @@ async function loadAll() {
     plugins.value = (await accountRequest<{ plugins: Plugin[] }>('/plugin-dashboard/me')).plugins
     if (gladiator.value?.owned) {
       servers.value = (await accountRequest<{ servers: Server[] }>('/plugin-dashboard/gladiator/servers')).servers
+      if (!servers.value.length && !autoTried) {
+        autoTried = true
+        await createServer(true)
+      }
       if (!serverId.value && servers.value.length) serverId.value = servers.value[0].id
     }
   } catch (reason: any) {
@@ -108,14 +113,15 @@ async function explain() {
   }
 }
 
-async function createServer() {
+async function createServer(auto = false) {
   if (busy.value) return
   busy.value = true
   try {
-    const result = await accountRequest<{ server: { id: string }; token: string }>('/plugin-dashboard/gladiator/servers', { method: 'POST', body: JSON.stringify({ name: newName.value }) })
+    const name = servers.value.length ? `Server ${servers.value.length + 1}` : 'My server'
+    const result = await accountRequest<{ server: { id: string }; token: string }>('/plugin-dashboard/gladiator/servers', { method: 'POST', body: JSON.stringify({ name }) })
     newToken.value = result.token
-    newName.value = ''
-    await loadAll()
+    if (auto) tab.value = 'Servers'
+    servers.value = (await accountRequest<{ servers: Server[] }>('/plugin-dashboard/gladiator/servers')).servers
     serverId.value = result.server.id
   } catch (reason: any) {
     error.value = reason?.message || 'Could not create the server.'
@@ -467,9 +473,11 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     </div>
 
     <template v-else>
-      <nav class="pd-tabs" role="tablist">
-        <button v-for="name in tabs" :key="name" role="tab" :aria-selected="tab === name" :class="{ active: tab === name }" @click="tab = name">{{ name }}</button>
+      <div class="pd-shell">
+      <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
+        <button v-for="name in tabs" :key="name" role="tab" :aria-selected="tab === name" :class="{ active: tab === name }" @click="tab = name"><span class="pd-ico" aria-hidden="true">{{ tabIcons[name] }}</span>{{ name }}</button>
       </nav>
+      <div class="pd-main">
       <p v-if="error" class="pd-error">{{ error }}</p>
 
       <div v-if="server && tab !== 'Servers'" class="pd-stats">
@@ -482,7 +490,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 
       <div v-if="!servers.length && tab !== 'Servers'" class="pd-card">
         <h2>Connect your first server</h2>
-        <p>Create a server token under <button class="pd-link" @click="tab = 'Servers'">Servers</button>, paste it into Gladiator's <code>config.yml</code>, and restart.</p>
+        <p>Setting up your server automatically…</p>
       </div>
 
       <div v-show="tab === 'Live map' && servers.length" class="pd-split">
@@ -568,16 +576,17 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <button class="pd-link" @click="rotate(item.id)">Rotate token</button>
           <button class="pd-link danger" @click="remove(item.id)">Disconnect</button>
         </div>
-        <form class="pd-form" @submit.prevent="createServer">
-          <input v-model="newName" placeholder="Server name" minlength="2" maxlength="40" required>
-          <button :disabled="busy">Connect server</button>
-        </form>
+        <div class="pd-form">
+          <button :disabled="busy" @click="createServer()">➕ Add another server</button>
+        </div>
         <div v-if="newToken" class="pd-token">
           <p>Copy this token now — it is shown once. Add it to Gladiator's <code>config.yml</code>:</p>
           <pre>dashboard:
   enabled: true
   token: "{{ newToken }}"</pre>
         </div>
+      </div>
+      </div>
       </div>
     </template>
   </section>
@@ -590,8 +599,11 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-eyebrow { margin: 0 0 2px; color: var(--vp-c-brand-1); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
 .pd-switch { display: flex; align-items: center; gap: 10px; }
 .pd select, .pd input[type='text'], .pd input:not([type]) { padding: 7px 10px; border: 1px solid var(--vp-c-divider); border-radius: 8px; background: var(--vp-c-bg-soft); color: var(--vp-c-text-1); font: inherit; font-size: 13px; }
-.pd-tabs { display: flex; gap: 4px; margin-bottom: 14px; padding: 4px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: var(--vp-c-bg-soft); overflow-x: auto; }
-.pd-tabs button { padding: 7px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--vp-c-text-2); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.pd-shell { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; }
+.pd-main { min-width: 0; }
+.pd-tabs { display: flex; flex-direction: column; gap: 4px; position: sticky; top: calc(var(--vp-nav-height, 64px) + 12px); padding: 8px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: var(--vp-c-bg-soft); }
+.pd-ico { margin-right: 10px; font-size: 16px; }
+.pd-tabs button { display: flex; align-items: center; padding: 10px 12px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--vp-c-text-2); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .pd-tabs button.active { background: var(--vp-c-bg); color: var(--vp-c-text-1); box-shadow: 0 1px 6px rgb(0 0 0 / 25%); }
 .pd-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .pd-stats div, .pd-card { padding: 12px 14px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: var(--vp-c-bg-soft); }
@@ -629,5 +641,5 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-token pre { margin: 8px 0 0; padding: 12px; border-radius: 8px; background: var(--vp-c-bg); font-size: 12px; overflow-x: auto; }
 .pd-error { color: var(--vp-c-danger-1); font-size: 13px; }
 .pd-locked { text-align: center; padding: 40px 20px; }
-@media (max-width: 860px) { .pd-split { grid-template-columns: 1fr; } .pd-canvas { height: 380px; } .pd-list { max-height: 240px; } }
+@media (max-width: 860px) { .pd-shell { grid-template-columns: 1fr; } .pd-tabs { flex-direction: row; position: static; overflow-x: auto; } .pd-split { grid-template-columns: 1fr; } .pd-canvas { height: 380px; } .pd-list { max-height: 240px; } }
 </style>
