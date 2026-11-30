@@ -367,3 +367,5 @@ A scheduled job (every five minutes) gives a member their license when they hold
 4. Only active registered products are matched. Roles such as "Duels Setup" that match no product are ignored.
 
 Each member and product is claimed in `role_license_grants` before the license is created, so it is granted at most once even if the license is later revoked or deleted, or two runs overlap. A member who already holds the product is recorded and left alone. Removing a role never revokes a license. Role grants save a "no Lumen Points" choice, so they are not counted as purchases. The audit trail records `license.role_grant_succeeded`, and the member gets a license notification linking to My licenses. Apply migration `0041_role_license_grants.sql` through the Worker deployment workflow.
+
+Members can also press **Claim my licenses** on the My licenses page (`POST /account/role-licenses`). It checks only that member's roles through the same claim logic, so it cannot create duplicates, and is limited to one check per member every 30 seconds (`role_license_claims`, migration `0042_role_license_claims.sql`).

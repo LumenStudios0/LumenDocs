@@ -10,7 +10,7 @@ import { staffLicenseKey } from './staff-license-key.js'
 import { backfillMemberPoints } from './lumen-points.js'
 import { reconcileShopCoupons } from './points-shop.js'
 import { saveLicensePointsChoice } from './license-points.js'
-import { syncRoleLicenses } from './role-licenses.js'
+import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -1157,6 +1157,7 @@ export default {
       path !== '/account/builtbybit/discord' &&
       path !== '/account/profile' &&
       path !== '/account/delete' &&
+      path !== '/account/role-licenses' &&
       !path.startsWith('/admin/')
     ) {
       return respond({ error: 'Not found' }, 404, origin)
@@ -1193,6 +1194,18 @@ export default {
           'Vary': 'Origin',
         },
       })
+    }
+
+    if (path === '/account/role-licenses') {
+      if (request.method !== 'POST') return respond({ error: 'Method not allowed' }, 405, origin)
+      const authorization = request.headers.get('Authorization') || ''
+      const user = await verifyLoginToken(authorization.startsWith('Bearer ') ? authorization.slice(7) : '', env)
+      if (!user) return respond({ error: 'Sign in with Discord first.' }, 401, origin)
+      try { return respond(await claimRoleLicensesForMember(env, user.id), 200, origin) }
+      catch (error) {
+        console.error('Role license claim failed:', error instanceof Error ? error.message : 'Unknown error')
+        return respond({ status: 'unavailable', granted: [] }, 200, origin)
+      }
     }
 
     if (path === '/auth/me') {

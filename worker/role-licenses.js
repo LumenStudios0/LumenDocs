@@ -167,16 +167,61 @@ async function grantOne(env, member, roleId, productId, productName, summary) {
   summary.granted++
 }
 
-export async function syncRoleLicenses(env) {
-  const summary = { granted: 0, existing: 0, skipped: 0, errors: 0 }
-  if (!configured(env)) return { ...summary, configured: false }
+async function roleProductMap(env) {
   const roles = await discord(env, `/guilds/${env.DISCORD_GUILD_ID}/roles`)
   const products = await allProducts(env)
   let explicit = {}
   try { explicit = env.ROLE_LICENSE_MAP ? JSON.parse(env.ROLE_LICENSE_MAP) : {} } catch { console.error('ROLE_LICENSE_MAP is not valid JSON; using name matching.') }
-  const map = mapRolesToProducts(roles, products, explicit)
+  return { map: mapRolesToProducts(roles, products, explicit), names: new Map(products.map(product => [product.productId, product.name || product.productId])) }
+}
+
+export const CLAIM_COOLDOWN_MS = 30 * 1000
+
+/**
+ * Checks one member's Discord roles right now (the "Claim my licenses" button).
+ * Returns { status: 'granted' | 'existing' | 'none' | 'not_in_server' | 'cooldown' | 'unavailable', granted: [names], retryAfter }.
+ */
+export async function claimRoleLicensesForMember(env, discordId) {
+  if (!configured(env) || !/^\d{5,22}$/.test(String(discordId))) return { status: 'unavailable', granted: [] }
+  const db = env.COMMUNITY_DB
+  const now = Date.now()
+  const slot = await db.prepare(
+    `INSERT INTO role_license_claims(discord_id, last_at) VALUES (?, ?)
+     ON CONFLICT(discord_id) DO UPDATE SET last_at = excluded.last_at WHERE role_license_claims.last_at <= ?`,
+  ).bind(discordId, now, now - CLAIM_COOLDOWN_MS).run()
+  if (Number(slot?.meta?.changes || 0) !== 1) {
+    const row = await db.prepare('SELECT last_at FROM role_license_claims WHERE discord_id = ?').bind(discordId).first()
+    return { status: 'cooldown', granted: [], retryAfter: Math.max(1, Math.ceil((Number(row?.last_at || now) + CLAIM_COOLDOWN_MS - now) / 1000)) }
+  }
+  const connected = await db.prepare('SELECT discord_id FROM website_members WHERE discord_id = ?').bind(discordId).first()
+  if (!connected) return { status: 'unavailable', granted: [] }
+  let member
+  const response = await fetch(`${DISCORD}/guilds/${env.DISCORD_GUILD_ID}/members/${discordId}`, {
+    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, signal: AbortSignal.timeout(15000),
+  })
+  if (response.status === 404) return { status: 'not_in_server', granted: [] }
+  if (!response.ok) throw new Error(`Discord returned ${response.status} for the license claim.`)
+  member = await response.json()
+  const { map, names } = await roleProductMap(env)
+  const roles = (member.roles || []).filter(role => map.has(role))
+  if (!roles.length) return { status: 'none', granted: [] }
+  const summary = { granted: 0, existing: 0, errors: 0 }
+  const granted = []
+  for (const roleId of roles) {
+    const productId = map.get(roleId)
+    const before = summary.granted
+    await grantOne(env, { id: discordId, roles }, roleId, productId, names.get(productId), summary)
+    if (summary.granted > before) granted.push(names.get(productId))
+  }
+  if (summary.errors) return { status: 'unavailable', granted }
+  return { status: granted.length ? 'granted' : 'existing', granted }
+}
+
+export async function syncRoleLicenses(env) {
+  const summary = { granted: 0, existing: 0, skipped: 0, errors: 0 }
+  if (!configured(env)) return { ...summary, configured: false }
+  const { map, names } = await roleProductMap(env)
   if (!map.size) return { ...summary, configured: true }
-  const names = new Map(products.map(product => [product.productId, product.name || product.productId]))
   const members = await membersWithRoles(env, [...map.keys()])
   if (!members.length) return { ...summary, configured: true }
 
