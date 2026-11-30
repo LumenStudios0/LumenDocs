@@ -82,6 +82,22 @@ A ban wave holds cheaters in a queue and bans them all at once, so cheat develop
 - `banwave:` in `config.yml` sets the ban reason, ban length in days (0 is permanent), kick message and whether the result is broadcast.
 - Open **Ban wave** in the in-game dashboard (staff GUI) or the website to see the queue, run, cancel, clear and schedule waves, and read past waves. Players can also be queued from the Players tab while you watch them.
 
+## Module rework (v-next)
+
+The older single-purpose modules were rebuilt to catch real cheats and stop punishing normal play.
+
+- **Anti-Dupe:** now catches rollback dupes. If a player quits within `quit-window-seconds` of dropping an item, closing a container, dying or using a portal, their item counts are remembered. If they rejoin within `rejoin-window-seconds` holding more of something than when they left, the extras are removed and the incident is recorded. Oversized stacks in a click are reduced to the maximum. The old click-rate alert is advisory only. Items inside shulker boxes and bundles are not counted individually.
+- **Anti-Exploit:** removes items a survival player cannot hold (bedrock, command blocks, structure blocks and similar), rejects oversized books and signs, and blocks command floods. Creative players and `gladiator.exempt` are skipped. Enchantment-level checks are off by default.
+- **Packet limiter:** with PacketEvents installed it counts real packets per type, drops movement packets with impossible coordinates (a known crash payload) and flags a movement packet rate far above 20 per second over several seconds (timer cheats). Without PacketEvents it falls back to counting server events.
+- **Anti-Fly:** uses a server-side gravity model instead of the client's ground flag. It detects fly, step, high jump, water walking and NoFall ground spoofing, and ignores knockback, teleports, elytra, slime, beds, water, ladders, pistons and low TPS. **Anti-Boat-Fly** now watches boat movement directly.
+- **Anti-Speed:** accounts for ice, soul speed, dolphin's grace, knockback and recent teleports.
+- **Anti-KillAura, Anti-Aim, Anti-AutoTotem:** look at behaviour. KillAura needs evidence such as hitting several targets in under half a second, hitting through walls or hitting a target the player is not facing. Aim snaps only count during combat when the camera moves from a standstill. AutoTotem measures how fast a totem is put back in hand after it pops.
+- **Anti-Ban-Evasion:** remembers hashed addresses across restarts and links a new account to a banned one when they share an address (see `memory-days` and `shared-address-threshold`). It checks the server's ban list, so bans from any plugin that uses it count. Shared addresses are not proof of identity, so keep the response on `alert` or `kick` unless you trust it.
+- **Anti-ESP:** hides players by default (`include-mobs: false`), caps entities tested per viewer and refreshes viewers in rotating slices to save CPU.
+- **DDoS limiter:** skips proxy and LAN addresses, never turns away players who have joined before, and lengthens the restriction for repeat offenders up to an hour.
+
+These checks have not been tested against real cheat clients. Start with `alert` punishments, review the alerts for a few days, then tighten.
+
 ## Troubleshooting
 
 - **Masking isn’t available:** check that PacketEvents supports your exact server version, then run `/gladiator test` and review the startup log.

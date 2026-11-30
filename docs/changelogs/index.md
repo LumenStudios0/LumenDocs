@@ -23,6 +23,7 @@ A site-wide redesign, a new sign-in page and big Gladiator additions.
 - **Blocked mods:** over 200 cheat clients and unfair-advantage mods, kicked by default, with categories and per-mod bypass permissions.
 - **Ban waves:** queue cheaters and ban them together from `/gladiator banwave`, the in-game dashboard or the website. Includes a countdown, schedule and history.
 - **Gladiator dashboard overhaul:** its own logo, lightning background, colours and server menu, a new Ban wave tab and per-detector switches in Modules.
+- **Module rework:** Anti-Dupe now catches rollback dupes and removes the extra items, Anti-Exploit removes illegal items and oversized books and signs, Anti-Fly uses a server-side gravity model, combat checks look for real evidence, and Anti-Ban-Evasion links new accounts to banned ones across restarts. See [Module rework](/products/gladiator#module-rework-v-next).
 - Read the full [Gladiator guide](/products/gladiator).
 
 ### November 17, 2026
