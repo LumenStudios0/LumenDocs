@@ -6,6 +6,7 @@ import { handlePluginDashboard, incidentFeatures } from '../worker/plugin-dashbo
 
 const OWNER = '1111111111111111'
 const STRANGER = '2222222222222222'
+const FRIEND = '3333333333333333'
 
 async function fixture(t) {
   const sqlite = new DatabaseSync(':memory:')
@@ -51,7 +52,7 @@ async function fixture(t) {
   }
   const deps = {
     respond: (data, status) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }),
-    verifyLoginToken: async token => (token === 'owner' ? { id: OWNER } : token === 'stranger' ? { id: STRANGER } : null),
+    verifyLoginToken: async token => (token === 'owner' ? { id: OWNER } : token === 'stranger' ? { id: STRANGER } : token === 'friend' ? { id: FRIEND } : null),
   }
   const call = async (path, { method = 'GET', token = 'owner', body } = {}) => {
     const response = await handlePluginDashboard(new Request('https://lumenstudio.fyi/api' + path, {
@@ -172,4 +173,57 @@ test('sync input is sanitised and bounded', async t => {
   assert.equal(live.data.players.length, 1)
   assert.equal(live.data.players[0].n.length, 16)
   assert.equal(live.data.players[0].x, 3e7)
+})
+
+test('trusted users get only the permissions the owner grants; remote actions are queued, gated and audited', async t => {
+  const { env, call, sqlite } = await fixture(t)
+  sqlite.prepare("INSERT INTO website_members(discord_id, username, display_name, registered_at) VALUES (?,?,?,?)").run(FRIEND, 'friendly', 'Friendly', '2026-01-01')
+  const created = await call('/plugin-dashboard/gladiator/servers', { method: 'POST', body: { name: 'Main' } })
+  const base = `/plugin-dashboard/gladiator/servers/${created.data.server.id}`
+
+  assert.equal((await call('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: { username: 'ghost' } })).status, 404)
+  assert.equal((await call('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: { username: '@Friendly' } })).status, 201)
+  assert.equal((await call('/plugin-dashboard/gladiator/trusted', { token: 'friend' })).status, 403)
+
+  // default permissions: map + alerts only
+  assert.equal((await call('/plugin-dashboard/gladiator/servers', { token: 'friend' })).data.servers.length, 1)
+  assert.equal((await call(`${base}/live`, { token: 'friend' })).status, 200)
+  assert.equal((await call(`${base}/incidents`, { token: 'friend' })).status, 403)
+  assert.equal((await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'console', command: 'say hi' } })).status, 403)
+  assert.equal((await call(`${base}/rotate`, { method: 'POST', token: 'friend' })).status, 403)
+  assert.equal((await call(`${base}`, { method: 'DELETE', token: 'friend' })).status, 403)
+
+  assert.equal((await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { perms: ['map.view', 'players.kick', 'bogus'] } })).data.perms.length, 2)
+  const kick = await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'kick', player: uuid(1), reason: 'afk' } })
+  assert.equal(kick.status, 202)
+  assert.equal((await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'inv_take', player: uuid(1), slot: 3 } })).status, 403)
+  assert.equal((await call(`${base}/commands`, { method: 'POST', body: { kind: 'console', command: '/say hello' } })).status, 202)
+
+  const sync = async body => {
+    const response = await handlePluginDashboard(new Request('https://lumenstudio.fyi/api/plugin/gladiator/sync', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + created.data.token }, body: JSON.stringify(body),
+    }), env, 'https://lumenstudio.fyi', '/plugin/gladiator/sync', { respond: (d, s) => new Response(JSON.stringify(d), { status: s }) })
+    return response.json()
+  }
+  const delivered = await sync({
+    players: [], chunks: [{ w: 'world', cx: 1, cz: -2, m: ['AIR', 'GRASS_BLOCK'], h: Array(64).fill(70), c: Array(64).fill(1) }],
+    alerts: [{ id: crypto.randomUUID(), u: uuid(1), n: 'Steve', check: 'fly', points: 3, detail: 'x', at: Date.now(), w: 'world', x: 5.5, y: 70, z: 9 }],
+  })
+  assert.deepEqual(delivered.commands.map(item => item.kind).sort(), ['console', 'kick'])
+  assert.equal(delivered.commands.find(item => item.kind === 'console').command, 'say hello')
+  assert.equal((await sync({ players: [] })).commands.length, 0)
+  await sync({ players: [], results: [{ id: delivered.commands[0].id, ok: true, msg: 'done' }] })
+  const log = await call(`${base}/commands`)
+  assert.equal(log.data.commands.length, 2)
+  assert.ok(log.data.commands.some(item => item.status === 'done' && item.actor))
+
+  const chunks = await call(`${base}/chunks?world=world&minx=0&maxx=3&minz=-3&maxz=0`, { token: 'friend' })
+  assert.equal(chunks.data.chunks.length, 1)
+  assert.equal(chunks.data.chunks[0].h[0], 70)
+  const alerts = await call(`${base}/alerts`)
+  assert.equal(alerts.data.alerts[0].x, 5.5)
+  assert.equal((await call(`${base}/alerts`, { token: 'friend' })).status, 403)
+
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'DELETE' })
+  assert.equal((await call(`${base}/live`, { token: 'friend' })).status, 403)
 })

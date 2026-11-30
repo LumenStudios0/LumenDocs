@@ -26,6 +26,18 @@ const AI_DAILY_LIMIT = 15
 const AI_STAFF_LIMIT = 100
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000
 
+export const DASHBOARD_PERMISSIONS = [
+  'map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use',
+  'inventory.view', 'inventory.edit', 'players.kick', 'players.message', 'command.run',
+]
+const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use']
+const ALL_OWNER = [...DASHBOARD_PERMISSIONS, 'servers.manage', 'trusted.manage']
+const MAX_TRUSTED = 25
+const MAX_CHUNKS_PER_SERVER = 4000
+const COMMAND_KINDS = {
+  kick: 'players.kick', message: 'players.message', console: 'command.run', inv_take: 'inventory.edit', inv_give: 'inventory.edit',
+}
+
 const ownershipCache = new Map()
 
 const num = (value, min, max, fallback = 0) => {
@@ -83,7 +95,18 @@ async function authenticate(request, env, deps) {
     if (!staff) return { error: 'Your license access could not be verified. Please try again later.', status: 503 }
     plugins = new Set()
   }
-  return { user, staff, plugins }
+  const trusted = new Map()
+  try {
+    const rows = (await env.COMMUNITY_DB.prepare('SELECT owner_id, perms FROM pd_trusted WHERE member_id = ?').bind(user.id).all()).results || []
+    for (const row of rows) {
+      let list = []
+      try { list = JSON.parse(row.perms) } catch { list = [] }
+      trusted.set(row.owner_id, new Set(list.filter(item => DASHBOARD_PERMISSIONS.includes(item))))
+    }
+  } catch (error) {
+    console.error('Trusted lookup failed:', error instanceof Error ? error.name : 'Unknown error')
+  }
+  return { user, staff, plugins, trusted }
 }
 
 const serverView = row => ({
@@ -98,15 +121,25 @@ const serverView = row => ({
   minecraftVersion: row.mc_version,
   tokenHint: row.token_hint,
   createdAt: row.created_at,
+  owner: row.perms ? row.perms.has('servers.manage') : undefined,
+  perms: row.perms ? [...row.perms] : undefined,
 })
 
 async function loadServer(env, auth, pluginId, serverId) {
   if (!ID.test(serverId)) return null
   const row = await env.COMMUNITY_DB.prepare('SELECT * FROM pd_servers WHERE id = ? AND plugin_id = ? AND revoked = 0').bind(serverId, pluginId).first()
   if (!row) return null
-  if (row.owner_id !== auth.user.id && !auth.staff) return null
-  if (row.owner_id === auth.user.id && !auth.staff && !auth.plugins.has(pluginId)) return null
-  return row
+  let perms = null
+  if (row.owner_id === auth.user.id) {
+    if (auth.plugins.has(pluginId) || auth.staff) perms = new Set(ALL_OWNER)
+  } else if (auth.trusted.has(row.owner_id)) {
+    // Delegated access only lasts while the owner still holds an active license.
+    const ownerPlugins = await ownedPluginIds(env, row.owner_id).catch(() => new Set())
+    if (ownerPlugins.has(pluginId)) perms = new Set(auth.trusted.get(row.owner_id))
+  }
+  if (!perms && auth.staff) perms = new Set(STAFF_PERMISSIONS)
+  if (!perms) return null
+  return { ...row, perms }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -161,6 +194,32 @@ function cleanEvents(events) {
   ]] : [])
 }
 
+function cleanChunk(chunk) {
+  if (!chunk || typeof chunk !== 'object') return null
+  if (!Array.isArray(chunk.m) || !Array.isArray(chunk.h) || chunk.h.length !== 64 || !Array.isArray(chunk.c) || chunk.c.length !== 64) return null
+  return {
+    w: str(chunk.w, 40), cx: Math.trunc(num(chunk.cx, -2000000, 2000000)), cz: Math.trunc(num(chunk.cz, -2000000, 2000000)),
+    data: {
+      m: chunk.m.slice(0, 32).map(item => str(item, 40)),
+      h: chunk.h.map(item => Math.trunc(num(item, -64, 400))),
+      c: chunk.c.map(item => Math.trunc(num(item, 0, 31))),
+      d: Array.isArray(chunk.d) && chunk.d.length === 64 ? chunk.d.map(item => Math.trunc(num(item, 0, 60))) : undefined,
+    },
+  }
+}
+
+function cleanInventories(value) {
+  if (!value || typeof value !== 'object') return null
+  const out = {}
+  for (const [uuid, inventory] of Object.entries(value).slice(0, 2)) {
+    if (!UUID.test(uuid) || !Array.isArray(inventory)) continue
+    out[uuid.toLowerCase()] = inventory.slice(0, 46).flatMap(item => Array.isArray(item) && item.length >= 3 ? [[
+      Math.trunc(num(item[0], -1, 45)), str(item[1], 40), Math.trunc(num(item[2], 1, 99)), str(item[3], 40),
+    ]] : [])
+  }
+  return out
+}
+
 export async function pluginSync(request, env, origin, deps) {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
@@ -194,9 +253,11 @@ export async function pluginSync(request, env, origin, deps) {
   for (const alert of alerts) {
     if (!alert || typeof alert.id !== 'string' || !ID.test(alert.id) || typeof alert.u !== 'string' || !UUID.test(alert.u)) continue
     statements.push(env.COMMUNITY_DB.prepare(
-      `INSERT OR IGNORE INTO pd_alerts(id, server_id, player_uuid, player_name, check_id, points, detail, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+      `INSERT OR IGNORE INTO pd_alerts(id, server_id, player_uuid, player_name, check_id, points, detail, created_at, world, x, y, z) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(alert.id, server.id, alert.u.toLowerCase(), str(alert.n, 16), str(alert.check, 40), round(num(alert.points, 0, 1000), 2),
-      str(alert.detail, 240), Math.min(now, num(alert.at, 0, now, now))))
+      str(alert.detail, 240), Math.min(now, num(alert.at, 0, now, now)), str(alert.w, 40),
+      alert.x == null ? null : round(num(alert.x, -3e7, 3e7), 1), alert.y == null ? null : round(num(alert.y, -2048, 4096), 1),
+      alert.z == null ? null : round(num(alert.z, -3e7, 3e7), 1)))
   }
   const incidents = Array.isArray(data.incidents) ? data.incidents.slice(0, 5) : []
   for (const incident of incidents) {
@@ -210,13 +271,43 @@ export async function pluginSync(request, env, origin, deps) {
       round(num(incident.points, 0, 1000), 2), str(incident.detail, 240), str(incident.world, 40),
       JSON.stringify(frames), JSON.stringify(cleanEvents(incident.events)), Math.min(now, num(incident.at, 0, now, now))))
   }
+  const chunks = Array.isArray(data.chunks) ? data.chunks.slice(0, 40) : []
+  for (const chunk of chunks) {
+    const clean = cleanChunk(chunk)
+    if (!clean) continue
+    statements.push(env.COMMUNITY_DB.prepare(
+      `INSERT INTO pd_chunks(server_id, world, cx, cz, data, updated_at) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(server_id, world, cx, cz) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    ).bind(server.id, clean.w, clean.cx, clean.cz, JSON.stringify(clean.data), now))
+  }
+  if (chunks.length) {
+    statements.push(env.COMMUNITY_DB.prepare(
+      `DELETE FROM pd_chunks WHERE server_id = ? AND rowid IN (SELECT rowid FROM pd_chunks WHERE server_id = ? ORDER BY updated_at DESC LIMIT -1 OFFSET ?)`,
+    ).bind(server.id, server.id, MAX_CHUNKS_PER_SERVER))
+  }
+  const inventories = cleanInventories(data.inventories)
+  if (inventories) statements.push(env.COMMUNITY_DB.prepare('UPDATE pd_servers SET inv_json = ? WHERE id = ?').bind(JSON.stringify(inventories), server.id))
+  const results = Array.isArray(data.results) ? data.results.slice(0, 20) : []
+  for (const result of results) {
+    if (!result || typeof result.id !== 'string' || !ID.test(result.id)) continue
+    statements.push(env.COMMUNITY_DB.prepare(
+      `UPDATE pd_commands SET status = ?, result = ?, done_at = ? WHERE id = ? AND server_id = ?`,
+    ).bind(result.ok ? 'done' : 'failed', str(result.msg, 200), now, result.id, server.id))
+  }
   await env.COMMUNITY_DB.batch(statements)
+  const pending = (await env.COMMUNITY_DB.prepare(
+    `SELECT id, kind, payload FROM pd_commands WHERE server_id = ? AND status = 'pending' AND created_at > ? ORDER BY created_at LIMIT 10`,
+  ).bind(server.id, now - 120000).all()).results || []
+  if (pending.length) {
+    await env.COMMUNITY_DB.batch(pending.map(item => env.COMMUNITY_DB.prepare("UPDATE pd_commands SET status = 'sent' WHERE id = ?").bind(item.id)))
+  }
 
   const watching = now - server.view_at < VIEW_WINDOW_MS
   return send({
     ok: true,
     intervalMs: watching ? FAST_MS : SLOW_MS,
     watch: server.watch_until > now && server.watch_uuid ? [server.watch_uuid] : [],
+    commands: pending.map(item => ({ id: item.id, kind: item.kind, ...JSON.parse(item.payload) })),
     serverTime: now,
   })
 }
@@ -307,25 +398,33 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   if (parts.length === 0 || (parts.length === 1 && parts[0] === 'me')) {
     if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
     return send({
-      plugins: DASHBOARD_PLUGINS.map(plugin => ({ ...plugin, owned: auth.staff ? plugin.ready : auth.plugins.has(plugin.id) })),
+      plugins: DASHBOARD_PLUGINS.map(plugin => ({ ...plugin, owned: plugin.ready && (auth.staff || auth.plugins.has(plugin.id) || auth.trusted.size > 0) })),
     })
   }
 
   const pluginId = parts[0]
   if (!PLUGIN_IDS.has(pluginId) || pluginId !== 'gladiator') return send({ error: 'This dashboard is not available yet.' }, 404)
-  if (!auth.staff && !auth.plugins.has(pluginId)) return send({ error: 'You need an active Gladiator license to open this dashboard.' }, 403)
+  if (!auth.staff && !auth.plugins.has(pluginId) && auth.trusted.size === 0) return send({ error: 'You need an active Gladiator license to open this dashboard.' }, 403)
 
+  if (parts[1] === 'trusted') return handleTrusted(request, env, auth, parts, send)
   if (parts[1] !== 'servers') return send({ error: 'Not found' }, 404)
 
   // /gladiator/servers
   if (parts.length === 2) {
     if (request.method === 'GET') {
+      const owners = [auth.user.id, ...auth.trusted.keys()]
       const rows = (await env.COMMUNITY_DB.prepare(
-        'SELECT * FROM pd_servers WHERE owner_id = ? AND plugin_id = ? AND revoked = 0 ORDER BY created_at',
-      ).bind(auth.user.id, pluginId).all()).results || []
-      return send({ servers: rows.map(serverView) })
+        `SELECT id FROM pd_servers WHERE owner_id IN (${owners.map(() => '?').join(',')}) AND plugin_id = ? AND revoked = 0 ORDER BY created_at`,
+      ).bind(...owners, pluginId).all()).results || []
+      const views = []
+      for (const item of rows) {
+        const row = await loadServer(env, auth, pluginId, item.id)
+        if (row) views.push(serverView(row))
+      }
+      return send({ servers: views })
     }
     if (request.method === 'POST') {
+      if (!auth.plugins.has(pluginId) && !auth.staff) return send({ error: 'Only license owners can connect servers.' }, 403)
       const body = await readJson(request, 2000)
       if (body.error) return send({ error: body.error }, body.status)
       const name = str(body.value?.name, 40).trim()
@@ -348,6 +447,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
 
   if (!action) {
     if (request.method === 'DELETE') {
+      if (!row.perms.has('servers.manage')) return send({ error: 'Only the owner can disconnect a server.' }, 403)
       await env.COMMUNITY_DB.prepare('UPDATE pd_servers SET revoked = 1, live_json = ?, terrain_json = ? WHERE id = ?').bind('[]', '{}', row.id).run()
       return send({ ok: true })
     }
@@ -357,6 +457,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
 
   if (action === 'rotate') {
     if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
+    if (!row.perms.has('servers.manage')) return send({ error: 'Only the owner can rotate the token.' }, 403)
     const token = newToken()
     await env.COMMUNITY_DB.prepare('UPDATE pd_servers SET token_hash = ?, token_hint = ? WHERE id = ?').bind(await sha256Hex(token), token.slice(-4), row.id).run()
     return send({ token })
@@ -364,8 +465,9 @@ export async function pluginDashboard(request, env, origin, path, deps) {
 
   if (action === 'live') {
     if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
+    if (!row.perms.has('map.view')) return send({ error: 'You do not have permission to view the map.' }, 403)
     const url = new URL(request.url)
-    const watch = (url.searchParams.get('watch') || '').toLowerCase()
+    const watch = row.perms.has('follow.view') ? (url.searchParams.get('watch') || '').toLowerCase() : ''
     const now = Date.now()
     const watchChanged = UUID.test(watch) && (watch !== row.watch_uuid || row.watch_until - now < 10000)
     if (now - row.view_at > 5000 || watchChanged) {
@@ -375,17 +477,19 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     const players = now - row.live_at < 60000 ? JSON.parse(row.live_json || '[]') : []
     const terrains = JSON.parse(row.terrain_json || '{}')
     const terrain = UUID.test(watch) ? terrains[watch] ?? null : null
-    return send({ server: serverView(row), players, terrain, serverTime: now })
+    const inventory = UUID.test(watch) && row.perms.has('inventory.view') ? JSON.parse(row.inv_json || '{}')[watch] ?? null : null
+    return send({ server: serverView(row), players, terrain, inventory, serverTime: now })
   }
 
   if (action === 'alerts') {
     if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
+    if (!row.perms.has('alerts.view')) return send({ error: 'You do not have permission to view alerts.' }, 403)
     const url = new URL(request.url)
     const beforeParam = url.searchParams.get('before')
     const before = beforeParam ? num(beforeParam, 0, Date.now() + 1000, Date.now() + 1000) : Date.now() + 1000
     const player = (url.searchParams.get('player') || '').toLowerCase()
     const rows = (await env.COMMUNITY_DB.prepare(
-      `SELECT a.id, a.player_uuid, a.player_name, a.check_id, a.points, a.detail, a.created_at,
+      `SELECT a.id, a.player_uuid, a.player_name, a.check_id, a.points, a.detail, a.created_at, a.world, a.x, a.y, a.z,
               (SELECT i.id FROM pd_incidents i WHERE i.server_id = a.server_id AND i.player_uuid = a.player_uuid
                  AND i.check_id = a.check_id AND ABS(i.created_at - a.created_at) < 3000 LIMIT 1) AS incident_id
        FROM pd_alerts a WHERE a.server_id = ? AND a.created_at < ? ${UUID.test(player) ? 'AND a.player_uuid = ?' : ''}
@@ -395,11 +499,13 @@ export async function pluginDashboard(request, env, origin, path, deps) {
       alerts: rows.map(alert => ({
         id: alert.id, playerUuid: alert.player_uuid, player: alert.player_name, check: alert.check_id,
         points: alert.points, detail: alert.detail, at: alert.created_at, incidentId: alert.incident_id,
+        world: alert.world, x: alert.x, y: alert.y, z: alert.z,
       })),
     })
   }
 
   if (action === 'incidents') {
+    if (!row.perms.has('incidents.view')) return send({ error: 'You do not have permission to view incidents.' }, 403)
     const incidentId = parts[4]
     if (request.method !== 'GET' && !(request.method === 'POST' && parts[5] === 'explain')) return send({ error: 'Method not allowed' }, 405)
     if (!incidentId) {
@@ -418,6 +524,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     const incident = await env.COMMUNITY_DB.prepare('SELECT * FROM pd_incidents WHERE id = ? AND server_id = ?').bind(incidentId, row.id).first()
     if (!incident) return send({ error: 'Incident not found.' }, 404)
     if (parts[5] === 'explain') {
+      if (!row.perms.has('ai.use')) return send({ error: 'You do not have permission to use AI analysis.' }, 403)
       return explainIncident(env, auth, incident, send)
     }
     return send({
@@ -429,7 +536,108 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     })
   }
 
+  if (action === 'chunks') {
+    if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
+    if (!row.perms.has('map.view')) return send({ error: 'You do not have permission to view the map.' }, 403)
+    const url = new URL(request.url)
+    const w = str(url.searchParams.get('world') || '', 40)
+    const minX = Math.trunc(num(url.searchParams.get('minx'), -2000000, 2000000))
+    const maxX = Math.min(minX + 40, Math.trunc(num(url.searchParams.get('maxx'), -2000000, 2000000)))
+    const minZ = Math.trunc(num(url.searchParams.get('minz'), -2000000, 2000000))
+    const maxZ = Math.min(minZ + 40, Math.trunc(num(url.searchParams.get('maxz'), -2000000, 2000000)))
+    const rows = (await env.COMMUNITY_DB.prepare(
+      'SELECT cx, cz, data FROM pd_chunks WHERE server_id = ? AND world = ? AND cx BETWEEN ? AND ? AND cz BETWEEN ? AND ? LIMIT 900',
+    ).bind(row.id, w, minX, maxX, minZ, maxZ).all()).results || []
+    return send({ chunks: rows.map(item => ({ cx: item.cx, cz: item.cz, ...JSON.parse(item.data) })) })
+  }
+
+  if (action === 'commands') {
+    if (request.method === 'GET') {
+      if (!['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(perm => row.perms.has(perm))) return send({ error: 'You do not have permission to view the action log.' }, 403)
+      const rows = (await env.COMMUNITY_DB.prepare(
+        'SELECT id, kind, payload, status, result, actor_name, created_at FROM pd_commands WHERE server_id = ? ORDER BY created_at DESC LIMIT 40',
+      ).bind(row.id).all()).results || []
+      return send({ commands: rows.map(item => ({ id: item.id, kind: item.kind, payload: JSON.parse(item.payload), status: item.status, result: item.result, actor: item.actor_name, at: item.created_at })) })
+    }
+    if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
+    const body = await readJson(request, 2000)
+    if (body.error) return send({ error: body.error }, body.status)
+    const command = parseCommand(body.value)
+    if (command.error) return send({ error: command.error }, 400)
+    if (!row.perms.has(COMMAND_KINDS[command.kind])) return send({ error: `You need the ${COMMAND_KINDS[command.kind]} permission.` }, 403)
+    const recent = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_commands WHERE server_id = ? AND actor_id = ? AND created_at > ?').bind(row.id, auth.user.id, Date.now() - 60000).first()
+    if (recent.n >= 30) return send({ error: 'Too many actions. Wait a minute.' }, 429)
+    const id = crypto.randomUUID()
+    await env.COMMUNITY_DB.prepare(
+      'INSERT INTO pd_commands(id, server_id, kind, payload, actor_id, actor_name, created_at) VALUES (?,?,?,?,?,?,?)',
+    ).bind(id, row.id, command.kind, JSON.stringify(command.payload), auth.user.id, str(auth.user.username || auth.user.name || auth.user.id, 40), Date.now()).run()
+    return send({ id, queued: true }, 202)
+  }
+
   return send({ error: 'Not found' }, 404)
+}
+
+function parseCommand(value) {
+  const kind = value?.kind
+  if (!Object.hasOwn(COMMAND_KINDS, kind)) return { error: 'Unknown action.' }
+  const player = typeof value.player === 'string' ? value.player.toLowerCase() : ''
+  if (kind !== 'console' && !UUID.test(player)) return { error: 'Choose a player.' }
+  if (kind === 'kick') return { kind, payload: { player, reason: str(value.reason, 100) || 'Removed by a server administrator.' } }
+  if (kind === 'message') {
+    const text = str(value.text, 200).trim()
+    return text ? { kind, payload: { player, text } } : { error: 'Write a message.' }
+  }
+  if (kind === 'console') {
+    const text = str(value.command, 200).trim().replace(/^\/+/, '')
+    return text ? { kind, payload: { command: text } } : { error: 'Enter a command.' }
+  }
+  if (kind === 'inv_take') return { kind, payload: { player, slot: Math.trunc(num(value.slot, 0, 45, -1)) } }
+  const material = str(value.material, 40).toUpperCase().replace(/^MINECRAFT:/, '')
+  if (!/^[A-Z0-9_]{2,40}$/.test(material)) return { error: 'Enter a valid item name, e.g. DIAMOND_SWORD.' }
+  return { kind, payload: { player, material, amount: Math.trunc(num(value.amount, 1, 64, 1)) } }
+}
+
+async function handleTrusted(request, env, auth, parts, send) {
+  if (!auth.plugins.has('gladiator') && !auth.staff) return send({ error: 'Only license owners can manage trusted users.' }, 403)
+  const memberId = parts[2]
+  if (!memberId) {
+    if (request.method === 'GET') {
+      const rows = (await env.COMMUNITY_DB.prepare('SELECT member_id, member_name, perms, created_at FROM pd_trusted WHERE owner_id = ? ORDER BY created_at').bind(auth.user.id).all()).results || []
+      return send({ permissions: DASHBOARD_PERMISSIONS, trusted: rows.map(item => ({ id: item.member_id, name: item.member_name, perms: JSON.parse(item.perms), at: item.created_at })) })
+    }
+    if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
+    const body = await readJson(request, 1000)
+    if (body.error) return send({ error: body.error }, body.status)
+    const username = str(body.value?.username, 40).trim().replace(/^@/, '').toLowerCase()
+    if (username.length < 2) return send({ error: 'Enter their Discord username.' }, 400)
+    const member = await env.COMMUNITY_DB.prepare(
+      'SELECT discord_id, username, display_name FROM website_members WHERE lower(username) = ? AND registered_at IS NOT NULL LIMIT 1',
+    ).bind(username).first()
+    if (!member) return send({ error: 'No Lumen account was found for that Discord username. They need to sign in to lumenstudio.fyi once first.' }, 404)
+    if (member.discord_id === auth.user.id) return send({ error: 'You already own this dashboard.' }, 400)
+    const count = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_trusted WHERE owner_id = ?').bind(auth.user.id).first()
+    if (count.n >= MAX_TRUSTED) return send({ error: `You can trust up to ${MAX_TRUSTED} users.` }, 409)
+    const defaults = ['map.view', 'alerts.view']
+    await env.COMMUNITY_DB.prepare(
+      'INSERT OR IGNORE INTO pd_trusted(owner_id, member_id, member_name, perms, created_at) VALUES (?,?,?,?,?)',
+    ).bind(auth.user.id, member.discord_id, str(member.display_name || member.username, 40), JSON.stringify(defaults), Date.now()).run()
+    return send({ trusted: { id: member.discord_id, name: member.display_name || member.username, perms: defaults } }, 201)
+  }
+  if (!/^[0-9]{5,25}$/.test(memberId)) return send({ error: 'Not found' }, 404)
+  if (request.method === 'DELETE') {
+    await env.COMMUNITY_DB.prepare('DELETE FROM pd_trusted WHERE owner_id = ? AND member_id = ?').bind(auth.user.id, memberId).run()
+    return send({ ok: true })
+  }
+  if (request.method === 'PUT') {
+    const body = await readJson(request, 1000)
+    if (body.error) return send({ error: body.error }, body.status)
+    const perms = Array.isArray(body.value?.perms) ? [...new Set(body.value.perms.filter(item => DASHBOARD_PERMISSIONS.includes(item)))] : null
+    if (!perms) return send({ error: 'perms must be a list.' }, 400)
+    const result = await env.COMMUNITY_DB.prepare('UPDATE pd_trusted SET perms = ? WHERE owner_id = ? AND member_id = ?').bind(JSON.stringify(perms), auth.user.id, memberId).run()
+    if (!result.meta?.changes) return send({ error: 'That user is not trusted.' }, 404)
+    return send({ ok: true, perms })
+  }
+  return send({ error: 'Method not allowed' }, 405)
 }
 
 export async function handlePluginDashboard(request, env, origin, path, deps) {
@@ -443,6 +651,7 @@ export async function cleanupPluginDashboard(env) {
   await env.COMMUNITY_DB.batch([
     env.COMMUNITY_DB.prepare('DELETE FROM pd_alerts WHERE created_at < ?').bind(cutoff),
     env.COMMUNITY_DB.prepare('DELETE FROM pd_incidents WHERE created_at < ?').bind(cutoff),
+    env.COMMUNITY_DB.prepare('DELETE FROM pd_commands WHERE created_at < ?').bind(cutoff),
     env.COMMUNITY_DB.prepare("DELETE FROM pd_ai_usage WHERE day < date('now', '-3 days')"),
     env.COMMUNITY_DB.prepare("DELETE FROM pd_servers WHERE revoked = 1 AND created_at < ?").bind(cutoff),
   ])
