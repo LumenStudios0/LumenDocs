@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
-import { handlePluginDashboard, incidentFeatures } from '../worker/plugin-dashboard.js'
+import { handlePluginDashboard, incidentFeatures, cleanupPluginDashboard } from '../worker/plugin-dashboard.js'
 
 const OWNER = '1111111111111111'
 const STRANGER = '2222222222222222'
@@ -36,6 +36,7 @@ async function fixture(t) {
       if (id === OWNER) return json({ customerDiscordId: id, status: 'active', verificationRequired: false, products: [{ productId: 'glad-pro', status: 'active', productActive: true, expiresAt: null }] })
       return new Response(JSON.stringify({ detail: 'Customer account not found' }), { status: 404 })
     }
+    if (url.includes('/license-key')) return json({ licenseKey: 'LIC-ABCDEFGHIJKLMNOP-1234' })
     if (url.includes('/v1/admin/products')) {
       return json({ total: 1, items: [{ productId: 'glad-pro', name: 'Gladiator', active: true, plugins: ['gladiator'] }] })
     }
@@ -226,4 +227,110 @@ test('trusted users get only the permissions the owner grants; remote actions ar
 
   await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'DELETE' })
   assert.equal((await call(`${base}/live`, { token: 'friend' })).status, 403)
+})
+
+test('profiles, notes, watchlist, roles, punishments, analytics, summaries, link-by-key and auto-revoke', async t => {
+  const { env, call, sqlite } = await fixture(t)
+  sqlite.prepare("INSERT INTO website_members(discord_id, username, display_name, registered_at) VALUES (?,?,?,?)").run(FRIEND, 'friendly', 'Friendly', '2026-01-01')
+  // opening the dashboard registers the owner's license key hash
+  assert.equal((await call('/plugin-dashboard/me')).status, 200)
+  const created = await call('/plugin-dashboard/gladiator/servers', { method: 'POST', body: { name: 'Main' } })
+  const base = `/plugin-dashboard/gladiator/servers/${created.data.server.id}`
+  const sync = async (body, token = created.data.token) => {
+    const response = await handlePluginDashboard(new Request('https://lumenstudio.fyi/api/plugin/gladiator/sync', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: JSON.stringify(body),
+    }), env, 'https://lumenstudio.fyi', '/plugin/gladiator/sync', { respond: (d, s) => new Response(JSON.stringify(d), { status: s }) })
+    return response.json()
+  }
+  const alertAt = (x, z, check, points) => ({ id: crypto.randomUUID(), u: uuid(7), n: 'Alex', check, points, detail: 'd', at: Date.now(), w: 'world', x, y: 70, z })
+  await sync({ server: { tps: 18.5, players: 1 }, players: [{ u: uuid(7), n: 'Alex', w: 'world', x: 1, y: 70, z: 1, yaw: 0, pitch: 0, hp: 20, item: 'AIR', ping: 1, gm: 'SURVIVAL', risk: 5, fl: 0 }],
+    alerts: [alertAt(5, 5, 'fly', 4), alertAt(8, 9, 'fly', 6), alertAt(300, 300, 'speed', 2)] })
+
+  // player directory + profile + notes + watchlist
+  const list = await call(`${base}/players?q=ale`)
+  assert.equal(list.data.players[0].name, 'Alex')
+  assert.equal(list.data.players[0].risk7, 12)
+  assert.equal((await call(`${base}/players/${uuid(7)}/notes`, { method: 'POST', body: { text: 'Seen flying near spawn' } })).status, 201)
+  assert.equal((await call(`${base}/players/${uuid(7)}/watch`, { method: 'PUT', body: { reason: 'repeat flyer' } })).status, 200)
+  const profile = await call(`${base}/players/${uuid(7)}`)
+  assert.equal(profile.data.notes.length, 1)
+  assert.equal(profile.data.watch.reason, 'repeat flyer')
+  assert.equal(profile.data.checks[0].c, 'fly')
+  assert.equal((await call(`${base}/live`)).data.watchlist[uuid(7)], 'repeat flyer')
+
+  // roles and presets
+  const roles = await call('/plugin-dashboard/gladiator/roles')
+  assert.ok(roles.data.presets.some(role => role.id === 'preset:moderator'))
+  const custom = await call('/plugin-dashboard/gladiator/roles', { method: 'POST', body: { name: 'Trial mod', perms: ['map.view', 'profiles.view', 'bogus'] } })
+  assert.equal(custom.status, 201)
+  await call('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: { username: 'friendly' } })
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { role: custom.data.role.id } })
+  assert.equal((await call(`${base}/players`, { token: 'friend' })).status, 200)
+  assert.equal((await call(`${base}/players/${uuid(7)}/notes`, { method: 'POST', token: 'friend', body: { text: 'x' } })).status, 403)
+  await call('/plugin-dashboard/gladiator/roles/' + custom.data.role.id.slice(7), { method: 'PUT', body: { perms: ['map.view'] } })
+  assert.equal((await call(`${base}/players`, { token: 'friend' })).status, 403)
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { role: 'preset:senior' } })
+
+  // ban / mute / spectate
+  assert.equal((await call(`${base}/commands`, { method: 'POST', body: { kind: 'ban', player: uuid(8), reason: 'x' } })).status, 400)
+  const ban = await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'ban', player: uuid(7), reason: 'fly hacks', minutes: 1440 } })
+  assert.equal(ban.status, 202)
+  assert.equal((await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'spectate', player: uuid(7) } })).status, 400)
+  assert.equal((await call('/plugin-dashboard/gladiator/mclink', { method: 'PUT', token: 'friend', body: { name: 'FriendMC' } })).data.name, 'FriendMC')
+  assert.equal((await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'spectate', player: uuid(7) } })).status, 202)
+  assert.equal((await call(`${base}/commands`, { method: 'POST', token: 'friend', body: { kind: 'console', command: 'say hi' } })).status, 403)
+  const delivered = await sync({ players: [] })
+  const spectate = delivered.commands.find(item => item.kind === 'spectate')
+  assert.equal(spectate.staff, 'FriendMC')
+  assert.equal(delivered.commands.find(item => item.kind === 'ban').name, 'Alex')
+  const profile2 = await call(`${base}/players/${uuid(7)}`)
+  assert.equal(profile2.data.punishments[0].kind, 'ban')
+
+  // analytics
+  const heat = await call(`${base}/heatmap?days=7`)
+  assert.equal(heat.data.bins.length, 2)
+  assert.equal(heat.data.bins[0].n, 2)
+  const trends = await call(`${base}/trends?days=7`)
+  assert.equal(trends.data.series.length, 7)
+  assert.equal(trends.data.series.at(-1).alerts, 3)
+  assert.equal(trends.data.checks[0].check, 'fly')
+  const health = await call(`${base}/health?hours=24`)
+  assert.equal(health.data.points.length, 1)
+  assert.equal(health.data.summary.min, 18.5)
+
+  // AI summaries: daily cached, click has a 1h cooldown, token-cheap
+  const calls = () => fetch.calls || 0
+  const before = calls()
+  const daily = await call(`${base}/summary`, { method: 'POST', body: { kind: 'daily' } })
+  assert.equal(daily.status, 200)
+  assert.equal((await call(`${base}/summary`, { method: 'POST', body: { kind: 'daily' } })).data.cached, true)
+  const click = await call(`${base}/summary`, { method: 'POST', body: { kind: 'click' } })
+  assert.equal(click.status, 200)
+  const again = await call(`${base}/summary`, { method: 'POST', body: { kind: 'click' } })
+  assert.equal(again.status, 429)
+  assert.ok(again.data.retryAt > Date.now() + 3000000)
+  assert.equal(calls() - before, 2)
+  assert.equal((await call(`${base}/summary`, { method: 'POST', token: 'stranger', body: { kind: 'click' } })).status, 403)
+
+  // overview
+  const overview = await call('/plugin-dashboard/gladiator/overview')
+  assert.equal(overview.data.servers[0].alerts24h, 3)
+
+  // link by license key adopts the unseen server, rotates the token and keeps the same server
+  const link = async body => (await handlePluginDashboard(new Request('https://lumenstudio.fyi/api/plugin/gladiator/link', { method: 'POST', body: JSON.stringify(body) }),
+    env, 'https://lumenstudio.fyi', '/plugin/gladiator/link', { respond: (d, s) => new Response(JSON.stringify(d), { status: s }) })).json()
+  const wrong = await link({ licenseKey: 'LIC-WRONGWRONGWRONGWRONG', serverId: 'a'.repeat(32) })
+  assert.match(wrong.error, /not linked/)
+  const linked = await link({ licenseKey: 'LIC-ABCDEFGHIJKLMNOP-1234', serverId: 'b'.repeat(32), name: 'Hub' })
+  assert.match(linked.token, /^gld_/)
+  assert.equal((await sync({ players: [] }, linked.token)).ok, true)
+  assert.equal((await link({ licenseKey: 'LIC-ABCDEFGHIJKLMNOP-1234', serverId: 'b'.repeat(32) })).serverId, linked.serverId)
+
+  // auto-revoke: expired and inactive grants are removed by the cron cleanup
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { expiresInDays: 1 } })
+  assert.equal((await call(`${base}/live`, { token: 'friend' })).status, 200)
+  sqlite.prepare('UPDATE pd_trusted SET expires_at = ?').run(Date.now() - 1000)
+  assert.equal((await call(`${base}/live`, { token: 'friend' })).status, 403)
+  await cleanupPluginDashboard(env)
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM pd_trusted').get().n, 0)
 })
