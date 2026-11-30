@@ -31,9 +31,11 @@ import SiteDialog from './SiteDialog.vue'
 import StaffKnowledge from './StaffKnowledge.vue'
 import { createSiteDialog, siteDialogKey } from './site-dialog'
 import { createStudioMotion } from './motion'
+import { createSiteChrome } from './site-chrome'
 import './custom.css'
 import './website-tools.css'
 import './motion.css'
+import './glass.css'
 
 export default {
   ...DefaultTheme,
@@ -112,6 +114,7 @@ export default {
         { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', icon: 'M4 12h16M14 6l6 6-6 6' },
       ]
       let studioMotion: ReturnType<typeof createStudioMotion> | undefined
+      let siteChrome: ReturnType<typeof createSiteChrome> | undefined
       let routeAnimation: Animation | undefined
       let routeSweep: Animation | undefined
       let routeGeneration = 0
@@ -431,6 +434,7 @@ export default {
       onMounted(() => {
         syncStaffTheme()
         studioMotion = createStudioMotion()
+        siteChrome = createSiteChrome()
         canGoBack.value = window.history.length > 1
         window.addEventListener('popstate', handlePopState)
         document.addEventListener('pointerdown', handleNavMenuPointerDown)
@@ -446,6 +450,7 @@ export default {
         routeAnimation?.cancel()
         routeSweep?.cancel()
         studioMotion?.dispose()
+        siteChrome?.dispose()
         window.removeEventListener('popstate', handlePopState)
         document.removeEventListener('pointerdown', handleNavMenuPointerDown)
         window.removeEventListener('keydown', handleNavMenuKeydown)
