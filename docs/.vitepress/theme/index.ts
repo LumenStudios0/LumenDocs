@@ -19,6 +19,7 @@ import AdminDashboard from './AdminDashboard.vue'
 import PluginDashboard from './PluginDashboard.vue'
 import PluginDashboardsHub from './PluginDashboardsHub.vue'
 import DocsAssistant from './DocsAssistant.vue'
+import LoginPage from './LoginPage.vue'
 import HomeExperience from './HomeExperience.vue'
 import CommunityWorkspace from './CommunityWorkspace.vue'
 import CommunityForum from './CommunityForum.vue'
@@ -56,6 +57,7 @@ export default {
     app.component('AccountSettings', AccountSettings)
     app.component('AdminDashboard', AdminDashboard)
     app.component('HomeExperience', HomeExperience)
+    app.component('LoginPage', LoginPage)
     app.component('CommunityWorkspace', CommunityWorkspace)
     app.component('CommunityForum', CommunityForum)
     app.component('TrialRequests', TrialRequests)

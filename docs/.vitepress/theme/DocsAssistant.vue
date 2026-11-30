@@ -1324,16 +1324,11 @@ async function initializeDiscordLogin() {
 }
 
 async function startDiscordLogin() {
-  const endpoint = getWorkerEndpoint('/auth/login')
-  if (!endpoint) {
+  if (!getWorkerEndpoint('/auth/login')) {
     discordAuthNotice.value = 'Discord sign-in is not configured yet.'
     return
   }
-  loginReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  accessMode.value = 'login'
-  loginModalOpen.value = true
-  await nextTick()
-  loginDialog.value?.querySelector<HTMLButtonElement>('.discord-login-button')?.focus()
+  window.location.assign('/login/')
 }
 
 function closeDiscordLogin() {
@@ -2055,7 +2050,7 @@ onUnmounted(() => {
           aria-haspopup="dialog"
           @click="startDiscordLogin"
         >
-          Login / Signup
+          Login
         </button>
         <div v-else class="lumen-account-controls">
           <NotificationBell :key="discordUser.id" :open="notificationMenuOpen" @update:open="setNotificationMenu" />
