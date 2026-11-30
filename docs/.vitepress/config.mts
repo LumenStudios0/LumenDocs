@@ -126,6 +126,7 @@ export default defineConfig({
           items: [
             { text: 'Installation', link: '/getting-started/installation' },
             { text: 'Compatibility', link: '/getting-started/compatibility' },
+            { text: 'Signing in', link: '/getting-started/signing-in' },
             { text: 'Licensing', link: '/getting-started/licensing' },
           ],
         },
@@ -146,6 +147,7 @@ export default defineConfig({
             { text: 'Overview', link: '/getting-started/' },
             { text: 'Installation', link: '/getting-started/installation' },
             { text: 'Compatibility', link: '/getting-started/compatibility' },
+            { text: 'Signing in', link: '/getting-started/signing-in' },
             { text: 'Licensing', link: '/getting-started/licensing' },
           ],
         },
@@ -171,6 +173,7 @@ export default defineConfig({
           text: 'Popular guides',
           items: [
             { text: 'Installation', link: '/getting-started/installation' },
+            { text: 'Signing in', link: '/getting-started/signing-in' },
             { text: 'Licensing', link: '/getting-started/licensing' },
             { text: 'Troubleshooting', link: '/troubleshooting' },
           ],

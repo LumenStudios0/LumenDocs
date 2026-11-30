@@ -9,8 +9,11 @@ Gladiator brings server-side security checks and staff tools together. Many chec
 ## Features
 
 - Modular movement, combat, interaction, anti-ESP, anti-xray, anti-structure, and rate-limit checks.
+- A behaviour check suite of 140+ small detectors (Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets) that only alert when several detectors agree.
+- Blocked mods: 200+ cheat clients and unfair-advantage mods are kicked (or warned, banned, or queued) by client brand and plugin channels.
+- Ban waves: queue cheaters and ban them together, from a command, the in-game dashboard or the website.
 - Configurable alerting, violation scoring, check thresholds, and enforcement modes.
-- A dashboard for module status, player profiles, security logs, and diagnostics.
+- A dashboard for module status, player profiles, security logs, and diagnostics, in game and on the website.
 - Optional integrations for PacketEvents, Geyser/Floodgate, and Discord webhooks.
 - Read-only diagnostics and explicitly labelled test alerts.
 
@@ -37,6 +40,12 @@ Paper and Purpur have their own native Anti-Xray settings. Configure those per w
 | `/gladiator test discord` | Send a test webhook message | `gladiator.test` |
 | `/gladiator test punishment &lt;module&gt; &lt;player&gt; [confirm]` | Apply that module's configured action to a test player | `gladiator.test` |
 | `/gladiator alerts` | Manage personal alert preferences | `gladiator.alerts` |
+| `/gladiator banwave list` | Show the ban wave queue | `gladiator.banwave` |
+| `/gladiator banwave add <player> [reason]` / `remove <player>` | Queue or unqueue a player | `gladiator.banwave` |
+| `/gladiator banwave run [seconds] [force]` | Ban everyone in the queue now or after a countdown | `gladiator.banwave` |
+| `/gladiator banwave cancel` / `clear` | Cancel a countdown, or empty the queue | `gladiator.banwave` |
+| `/gladiator banwave schedule <hours\|off>` / `history` | Run waves automatically, or list past waves | `gladiator.banwave` |
+| `/gladiator safe-mode` | Keep alerts on while suppressing punishments | `gladiator.safe-mode` |
 
 The punishment test can apply a real kick, ban, or temporary ban; permanent/destructive actions require the literal `confirm`. Use a safe test account. Discord testing sends a real message.
 
@@ -48,11 +57,39 @@ The punishment test can apply a real kick, ban, or temporary ban; permanent/dest
 
 By default, `enforcement.mode: scored` alerts on signals and requires detections from distinct groups before a kick. `per-check` applies each check’s configured response on its own. Start with alerts and tune on a test server—client brands can be spoofed, shared networks can confuse address-based checks, and event heuristics can’t identify every cheat. Keep Discord webhook URLs private and use HTTPS.
 
+## Behaviour check suite
+
+The Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets families are each made of many small detectors. One detector never punishes anyone. A family raises an alert only when several detectors agree across repeated checks (`confirmations` and `min-weight` in `anticheat.yml`).
+
+To keep false flags down, the engine skips players on Bedrock, in creative or spectator mode, players with an exempt permission, and any moment the server TPS is below `engine.skip-tps-below` (17 by default) or the player's ping is above `engine.skip-ping-over` (350 ms).
+
+Switch a whole family off under `checks.<family>.enabled`, or turn off one detector at a time from the **Modules** tab on the website (Detectors card). These checks are statistical and have not been validated against every cheat client, so run them as **alert only** first, watch the alerts, and tune before enabling kicks or bans.
+
+## Blocked mods
+
+`blocked-mods` in `anticheat.yml` blocks over 200 mods that give an unfair advantage, in categories: hacked clients, Meteor addons and exploits, xray and ESP, combat cheats, movement cheats, automation bots, freecam and camera, and auto-build printers. Information mods such as minimap and radar mods sit in their own category (`maps-and-radar`) so you can choose whether to allow them.
+
+- **Response:** `blocked-mods.punishment-type` is `kick` by default. Set it to `alert`, `warn`, `kick`, `temp-ban`, `ban` or `banwave`. A category or a single mod can override it.
+- **Exemptions:** give trusted players `gladiator.bypass.blockedmods` (all rules) or `gladiator.bypass.blockedmods.<key>` for one mod.
+- **Limit:** Gladiator only sees the client brand and the plugin channels a client registers. A client that hides both cannot be found this way, so treat this as one layer, not a guarantee.
+
+## Ban waves
+
+A ban wave holds cheaters in a queue and bans them all at once, so cheat developers cannot tell which action got them caught. Set any response (`enforcement.threshold-punishment`, a check's punishment, or `blocked-mods.punishment-type`) to `banwave` and the player is queued instead of banned. Staff can also queue players by hand.
+
+- Run a wave with `/gladiator banwave run`, add a countdown in seconds, or schedule automatic waves every N hours with `/gladiator banwave schedule`.
+- A wave refuses to run with fewer than `banwave.min-queue-size` players unless staff add `force`.
+- `banwave:` in `config.yml` sets the ban reason, ban length in days (0 is permanent), kick message and whether the result is broadcast.
+- Open **Ban wave** in the in-game dashboard (staff GUI) or the website to see the queue, run, cancel, clear and schedule waves, and read past waves. Players can also be queued from the Players tab while you watch them.
+
 ## Troubleshooting
 
 - **Masking isn’t available:** check that PacketEvents supports your exact server version, then run `/gladiator test` and review the startup log.
 - **A packet counter is still at zero:** it only counts relevant traffic since startup; nothing may have triggered it yet.
 - **Bedrock players aren’t recognized:** check Geyser/Floodgate and, if you use a proxy, its forwarding settings and shared key.
+- **A behaviour check keeps alerting on someone legitimate:** raise that family's `min-weight` or `confirmations`, switch off the single detector in the Modules tab, or exempt the player. Make sure the server is not lagging, since the engine already pauses under low TPS.
+- **Blocked mods did not catch a cheater:** their client probably hides its brand and plugin channels. Combine this with the behaviour checks and anti-xray.
+- **The ban wave will not run:** check the queue size against `banwave.min-queue-size`, or use `force`. From the website, remote punishments must be enabled (see below).
 - **A player was flagged unexpectedly:** begin with staff alerts and tune the threshold. A flag by itself isn’t proof of cheating.
 - **Discord alerts aren’t arriving:** run `/gladiator test discord` and check that the webhook is enabled. Keep its URL private.
 - **Paper Anti-Xray changes haven’t appeared:** Gladiator doesn’t control that setting; Paper/Purpur require a restart for their native configuration.
@@ -66,6 +103,10 @@ The online dashboard shows your server's live map, 3D follow cam, incident repla
 2. Open **Account → Plugin dashboards → Gladiator** once. This links your license key to your dashboard.
 3. In `plugins/Gladiator/config.yml` set `dashboard.enabled: true` and restart. With `dashboard.link-by-license: true` (the default) the plugin links itself using your `license-key`; you do not paste a token. You can still paste a token in `dashboard.token`.
 4. Remote actions are off until you enable them under `dashboard.remote-actions`: `enabled`, `kick-and-message`, `inventory`, `console-commands`, `punishments` (ban/mute), `spectate` and `modules` (edit modules and settings from the website). Dangerous console commands stay blocked through `blocked-commands`.
+
+The tab list includes **Modules** (modules, responses, per-detector switches, ore list) and **Ban wave** (queue, run, schedule, history). Ban wave actions from the website need `dashboard.remote-actions.enabled: true` and `dashboard.remote-actions.punishments: true`; without them the tab is read-only. Staff need the `banwave.view` permission to see it and `banwave.manage` to change it.
+
+The Gladiator dashboard has its own look: Gladiator logo, lightning background, a custom server menu and a magenta and violet colour scheme.
 
 ### Trusted users and roles
 

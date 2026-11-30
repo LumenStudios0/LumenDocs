@@ -7,7 +7,7 @@ description: Get a Lumen license, connect a purchase, and set up server IPs.
 
 ## Get and use a customer license
 
-1. Sign in to the website with the Discord account that should own the license.
+1. [Sign in](/getting-started/signing-in) to the website with the Discord account that should own the license.
 2. Open [My licenses](/account/licenses). Staff-granted licenses appear there without BuiltByBit sign-in. For a BuiltByBit purchase, link the same Discord account on BuiltByBit, then choose **Check Discord purchases** on the license page. If that check is unavailable, choose **Use BuiltByBit sign-in instead**.
 3. Copy your shared Lumen license key from My licenses. Add the same key to the license setting in each eligible plugin; the exact config setting is plugin-specific.
 4. Add your Minecraft server's public IPv4 or IPv6 address under **Manage server IPs**. My licenses shows your current allowance, including any eligible loyalty benefit when enabled on the licensing service. A key with no allowed IP cannot validate.

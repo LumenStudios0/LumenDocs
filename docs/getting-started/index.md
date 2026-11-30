@@ -12,6 +12,7 @@ New here? Start by choosing a plugin in the [catalog](/plugins/). Its guide has 
 ## Where to go next
 
 - [Install a plugin](/getting-started/installation)
+- [Sign in with Discord](/getting-started/signing-in)
 - [Get a plugin license through Discord](/getting-started/licensing)
 - [Browse the plugins](/plugins/)
 - [Something not working?](/troubleshooting)

@@ -2,6 +2,29 @@
 
 ## Website updates
 
+### November 30, 2026
+
+A site-wide redesign, a new sign-in page and big Gladiator additions.
+
+#### New look
+
+- The whole site now uses a **liquid glass** style: frosted cards, soft glow and gradient accents on the homepage, plugin pages and your account.
+- The top bar is a **floating glass pill** that shrinks as you scroll. Search is easier to see.
+- Headlines are larger and tighter, and text contrast on dark mode is higher.
+- Buttons react to your cursor, content fades in as you scroll, and everything respects reduced-motion settings.
+
+#### Sign in
+
+- New dedicated [sign-in page](/login/) with an animated background, real glass refraction in Chromium browsers and a button that shows each step. The Login/Signup tabs are gone: one button works for new and returning members. See [Signing in](/getting-started/signing-in).
+
+#### Gladiator
+
+- **Behaviour check suite:** 140+ detectors across Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets. Alerts need several detectors to agree and the engine pauses during lag.
+- **Blocked mods:** over 200 cheat clients and unfair-advantage mods, kicked by default, with categories and per-mod bypass permissions.
+- **Ban waves:** queue cheaters and ban them together from `/gladiator banwave`, the in-game dashboard or the website. Includes a countdown, schedule and history.
+- **Gladiator dashboard overhaul:** its own logo, lightning background, colours and server menu, a new Ban wave tab and per-detector switches in Modules.
+- Read the full [Gladiator guide](/products/gladiator).
+
 ### November 17, 2026
 
 Customer-facing changes from November 14-17, covering the latest 88-hour roundup.
