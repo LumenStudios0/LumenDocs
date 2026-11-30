@@ -3,41 +3,70 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
 
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
-type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string }
+type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
 type Player = { u: string; n: string; w: string; x: number; y: number; z: number; yaw: number; pitch: number; hp: number; item: string; ping: number; gm: string; risk: number; fl: number }
-type Terrain = { r: number; ox: number; oz: number; m: string[]; h: number[]; c: number[] }
-type Alert = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; incidentId?: string }
+type Chunk = { cx: number; cz: number; m: string[]; h: number[]; c: number[]; d?: number[]; img?: HTMLCanvasElement; col?: string[] }
+type Alert = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; incidentId?: string; world?: string; x?: number | null; y?: number | null; z?: number | null }
 type IncidentRow = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; hasAi: boolean }
 type Incident = IncidentRow & { world: string; frames: number[][]; events: any[][]; ai: string | null }
+type Trusted = { id: string; name: string; perms: string[] }
+type Action = { id: string; kind: string; payload: any; status: string; result: string; actor: string; at: number }
 
-const tabs = ['Live map', 'Follow cam', 'Incidents', 'Alerts', 'Servers'] as const
-const tabIcons: Record<string, string> = { 'Live map': '🗺️', 'Follow cam': '🎥', Incidents: '🎞️', Alerts: '🚨', Servers: '🖥️' }
-const tab = ref<(typeof tabs)[number]>('Live map')
+const TAB_DEFS = [
+  { name: 'Live map', icon: '🗺️', perm: 'map.view' },
+  { name: 'Follow cam', icon: '🎥', perm: 'follow.view' },
+  { name: 'Players', icon: '👥', perm: 'follow.view' },
+  { name: 'Incidents', icon: '🎞️', perm: 'incidents.view' },
+  { name: 'Alerts', icon: '🚨', perm: 'alerts.view' },
+  { name: 'Console', icon: '💻', perm: 'actions' },
+  { name: 'Trusted users', icon: '🛡️', perm: 'trusted.manage' },
+  { name: 'Servers', icon: '🖥️', perm: 'servers.manage' },
+] as const
+const PERM_LABELS: Record<string, string> = {
+  'map.view': 'View live map', 'follow.view': 'Follow players (3D)', 'alerts.view': 'View alerts', 'incidents.view': 'View incident replays',
+  'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
+  'players.message': 'Message players', 'command.run': 'Run console commands',
+}
+
+const tab = ref<string>('Live map')
 const loading = ref(true)
 const error = ref('')
 const plugins = ref<Plugin[]>([])
 const servers = ref<Server[]>([])
 const serverId = ref('')
 const players = ref<Player[]>([])
-const terrain = ref<Terrain | null>(null)
 const alerts = ref<Alert[]>([])
+const mapAlerts = ref<Alert[]>([])
 const incidents = ref<IncidentRow[]>([])
 const incident = ref<Incident | null>(null)
 const watchId = ref('')
+const inventory = ref<any[][] | null>(null)
 const aiText = ref('')
 const aiBusy = ref(false)
 const newToken = ref('')
 const busy = ref(false)
+const trusted = ref<Trusted[]>([])
+const allPerms = ref<string[]>([])
+const trustName = ref('')
+const trustNotice = ref('')
+const actions = ref<Action[]>([])
+const consoleLine = ref('')
+const giveMaterial = ref('')
+const giveAmount = ref(1)
+const actionNotice = ref('')
 const gladiator = computed(() => plugins.value.find(plugin => plugin.id === 'gladiator'))
 const server = computed(() => servers.value.find(item => item.id === serverId.value))
+const can = (perm: string) => !!server.value?.perms?.includes(perm)
+const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'actions'
+  ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
 const watched = computed(() => players.value.find(player => player.u === watchId.value))
 const worlds = computed(() => [...new Set(players.value.map(player => player.w))])
 const world = ref('')
 
-let autoTried = false
 let pollTimer: number | undefined
 let raf = 0
 let polling = false
+let autoTried = false
 
 const base = computed(() => `/plugin-dashboard/gladiator/servers/${serverId.value}`)
 const riskColor = (risk: number) => (risk >= 40 ? '#f87171' : risk >= 15 ? '#fbbf24' : '#34d399')
@@ -68,15 +97,15 @@ async function loadAll() {
 }
 
 async function poll() {
-  if (polling || !serverId.value || document.hidden) return
+  if (polling || !serverId.value || document.hidden || !can('map.view')) return
   polling = true
   try {
     const query = watchId.value ? `?watch=${watchId.value}` : ''
-    const data = await accountRequest<{ server: Server; players: Player[]; terrain: Terrain | null }>(`${base.value}/live${query}`)
+    const data = await accountRequest<{ server: Server; players: Player[]; inventory: any[][] | null }>(`${base.value}/live${query}`)
     const index = servers.value.findIndex(item => item.id === serverId.value)
     if (index >= 0) servers.value[index] = data.server
     players.value = data.players
-    if (data.terrain) terrain.value = data.terrain
+    inventory.value = data.inventory
     if (!world.value || !worlds.value.includes(world.value)) world.value = worlds.value[0] || ''
     error.value = ''
   } catch (reason: any) {
@@ -87,12 +116,22 @@ async function poll() {
 }
 
 async function loadAlerts() {
-  if (!serverId.value) return
+  if (!serverId.value || !can('alerts.view')) return
   alerts.value = (await accountRequest<{ alerts: Alert[] }>(`${base.value}/alerts`)).alerts
+  mapAlerts.value = alerts.value.filter(alert => alert.x != null && alert.z != null && Date.now() - alert.at < 30 * 60000)
 }
 async function loadIncidents() {
-  if (!serverId.value) return
+  if (!serverId.value || !can('incidents.view')) return
   incidents.value = (await accountRequest<{ incidents: IncidentRow[] }>(`${base.value}/incidents`)).incidents
+}
+async function loadActions() {
+  if (!serverId.value) return
+  try { actions.value = (await accountRequest<{ commands: Action[] }>(`${base.value}/commands`)).commands } catch { /* no permission */ }
+}
+async function loadTrusted() {
+  const data = await accountRequest<{ permissions: string[]; trusted: Trusted[] }>('/plugin-dashboard/gladiator/trusted')
+  allPerms.value = data.permissions
+  trusted.value = data.trusted
 }
 async function openIncident(id: string) {
   tab.value = 'Incidents'
@@ -139,35 +178,143 @@ async function remove(id: string) {
   if (serverId.value === id) serverId.value = ''
   await loadAll()
 }
-function watchPlayer(id: string) {
+
+async function addTrusted() {
+  trustNotice.value = ''
+  try {
+    await accountRequest('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: JSON.stringify({ username: trustName.value }) })
+    trustName.value = ''
+    await loadTrusted()
+  } catch (reason: any) {
+    trustNotice.value = reason?.message || 'Could not add that user.'
+  }
+}
+async function togglePerm(user: Trusted, perm: string) {
+  const next = user.perms.includes(perm) ? user.perms.filter(item => item !== perm) : [...user.perms, perm]
+  user.perms = next
+  try {
+    await accountRequest(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ perms: next }) })
+  } catch (reason: any) {
+    trustNotice.value = reason?.message || 'Could not save permissions.'
+    await loadTrusted()
+  }
+}
+async function removeTrusted(user: Trusted) {
+  if (!confirm(`Remove ${user.name}'s access?`)) return
+  await accountRequest(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'DELETE' })
+  await loadTrusted()
+}
+
+async function runAction(body: Record<string, unknown>, confirmText?: string) {
+  if (confirmText && !confirm(confirmText)) return
+  actionNotice.value = ''
+  try {
+    await accountRequest(`${base.value}/commands`, { method: 'POST', body: JSON.stringify(body) })
+    actionNotice.value = 'Queued. The server runs it within a couple of seconds.'
+    setTimeout(loadActions, 2500)
+    loadActions()
+  } catch (reason: any) {
+    actionNotice.value = reason?.message || 'Action failed.'
+  }
+}
+function runConsole() {
+  const line = consoleLine.value.trim()
+  if (!line) return
+  runAction({ kind: 'console', command: line }, `Run "/${line.replace(/^\//, '')}" on the server console?`)
+  consoleLine.value = ''
+}
+function takeSlot(slot: number) {
+  if (watched.value) runAction({ kind: 'inv_take', player: watched.value.u, slot }, `Remove this item from ${watched.value.n}?`)
+}
+function giveItem() {
+  if (watched.value && giveMaterial.value) runAction({ kind: 'inv_give', player: watched.value.u, material: giveMaterial.value, amount: giveAmount.value })
+}
+function kickWatched() {
+  const reason = prompt(`Kick ${watched.value?.n}? Reason:`, 'Removed by a server administrator.')
+  if (reason !== null && watched.value) runAction({ kind: 'kick', player: watched.value.u, reason })
+}
+function messageWatched() {
+  const text = prompt(`Message to ${watched.value?.n}:`)
+  if (text && watched.value) runAction({ kind: 'message', player: watched.value.u, text })
+}
+function watchPlayer(id: string, destination?: string) {
   watchId.value = id
-  terrain.value = null
-  tab.value = 'Follow cam'
+  if (destination) tab.value = destination
   poll()
 }
 
-// ---------------------------------------------------------------- live map (top-down canvas)
+// ---------------------------------------------------------------- terrain chunks (shared by map and 3D cam)
+const chunkCache = new Map<string, Map<string, Chunk>>()
+const chunkFetchedAt = new Map<string, number>()
+const blockColors: Record<string, string> = {
+  GRASS_BLOCK: '#5d9b3a', DIRT: '#79553a', STONE: '#7d7d7d', SAND: '#dbcf9a', WATER: '#2f5fc9', SNOW: '#f4f8fb', SNOW_BLOCK: '#f4f8fb',
+  GRAVEL: '#857f7b', LAVA: '#e0620d', NETHERRACK: '#6d2c2c', END_STONE: '#dcd9a0', ICE: '#9cc7f2', PACKED_ICE: '#9cc7f2', PODZOL: '#6b4a2b',
+  MYCELIUM: '#6f6275', TERRACOTTA: '#9a5b3f', RED_SAND: '#b8602b', COBBLESTONE: '#777777', BEDROCK: '#333333', DEEPSLATE: '#55555a',
+}
+const blockColor = (name: string) => blockColors[name]
+  || (name.includes('LEAVES') ? '#3c7a2a' : name.includes('LOG') || name.includes('PLANKS') ? '#8a6a3d' : name.includes('SAND') ? '#dbcf9a'
+    : name.includes('DEEPSLATE') ? '#55555a' : name.includes('STONE') || name.includes('ORE') ? '#7d7d7d' : name.includes('WATER') ? '#2f5fc9'
+      : name.includes('GRASS') || name.includes('FERN') ? '#5d9b3a' : name.includes('TERRACOTTA') ? '#9a5b3f' : name.includes('SNOW') ? '#f4f8fb' : '#6b8e5a')
+const rgb = (hex: string): [number, number, number] => { const v = parseInt(hex.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255] }
+const shadeColor = (hex: string, factor: number) => { const [r, g, b] = rgb(hex); const f = (n: number) => Math.max(0, Math.min(255, Math.round(n * factor))); return `rgb(${f(r)},${f(g)},${f(b)})` }
+
+function prepareChunk(chunk: Chunk) {
+  const col: string[] = []
+  const canvas = document.createElement('canvas')
+  canvas.width = 8; canvas.height = 8
+  const ctx = canvas.getContext('2d')!
+  const at = (i: number, j: number) => chunk.h[Math.max(0, Math.min(7, j)) * 8 + Math.max(0, Math.min(7, i))]
+  for (let j = 0; j < 8; j++) {
+    for (let i = 0; i < 8; i++) {
+      const index = j * 8 + i
+      const slope = (at(i - 1, j - 1) - at(i + 1, j + 1)) * 0.07 + (at(i, j - 1) - at(i, j + 1)) * 0.03
+      const depth = chunk.d?.[index] || 0
+      let factor = Math.max(0.55, Math.min(1.35, 1 + slope + (chunk.h[index] - 64) * 0.0015))
+      if (depth > 0) factor *= Math.max(0.35, 1 - depth * 0.045)
+      const color = shadeColor(blockColor(chunk.m[chunk.c[index]] || 'GRASS_BLOCK'), factor)
+      col.push(color)
+      ctx.fillStyle = color
+      ctx.fillRect(i, j, 1, 1)
+    }
+  }
+  chunk.col = col; chunk.img = canvas
+}
+async function fetchChunks(forWorld: string, minX: number, maxX: number, minZ: number, maxZ: number) {
+  if (!forWorld || !serverId.value || !can('map.view')) return
+  const key = `${serverId.value}|${forWorld}|${minX >> 2}|${maxX >> 2}|${minZ >> 2}|${maxZ >> 2}`
+  if (Date.now() - (chunkFetchedAt.get(key) || 0) < 6000) return
+  chunkFetchedAt.set(key, Date.now())
+  try {
+    const data = await accountRequest<{ chunks: Chunk[] }>(`${base.value}/chunks?world=${encodeURIComponent(forWorld)}&minx=${minX}&maxx=${maxX}&minz=${minZ}&maxz=${maxZ}`)
+    const store = chunkCache.get(serverId.value + '|' + forWorld) || new Map<string, Chunk>()
+    for (const chunk of data.chunks) { prepareChunk(chunk); store.set(`${chunk.cx},${chunk.cz}`, chunk) }
+    chunkCache.set(serverId.value + '|' + forWorld, store)
+  } catch { /* keep what we have */ }
+}
+const chunksFor = (forWorld: string) => chunkCache.get(serverId.value + '|' + forWorld)
+
+// ---------------------------------------------------------------- live map (top-down, terrain, alert marks, focus)
 const mapCanvas = ref<HTMLCanvasElement>()
 const camCanvas = ref<HTMLCanvasElement>()
 const replayCanvas = ref<HTMLCanvasElement>()
 const mapZoom = ref(4)
 const mapCenter = ref({ x: 0, z: 0 })
+const focusId = ref('')
 const hover = ref<Player | null>(null)
-let dragging: { x: number; z: number; cx: number; cz: number } | null = null
+const hoverAlert = ref<Alert | null>(null)
+let dragging: { x: number; z: number; cx: number; cz: number; moved: boolean } | null = null
+const focusPlayer = computed(() => players.value.find(player => player.u === focusId.value))
 
 function fit() {
+  focusId.value = ''
   const list = players.value.filter(player => player.w === world.value)
   if (!list.length) return
   const xs = list.map(player => player.x)
   const zs = list.map(player => player.z)
   mapCenter.value = { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 }
-  const span = Math.max(40, Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))
+  const span = Math.max(60, Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))
   mapZoom.value = Math.max(0.3, Math.min(8, 380 / span))
 }
-const toScreen = (canvas: HTMLCanvasElement, x: number, z: number) => [
-  canvas.width / 2 + (x - mapCenter.value.x) * mapZoom.value,
-  canvas.height / 2 + (z - mapCenter.value.z) * mapZoom.value,
-]
 function drawMap() {
   const canvas = mapCanvas.value
   const context = canvas?.getContext('2d')
@@ -175,100 +322,117 @@ function drawMap() {
   const dpr = window.devicePixelRatio || 1
   const width = canvas.clientWidth * dpr
   const height = canvas.clientHeight * dpr
+  if (!width || !height) return
   if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
-  context.clearRect(0, 0, width, height)
+  const focus = focusPlayer.value
+  if (focus) {
+    mapCenter.value = { x: mapCenter.value.x + (focus.x - mapCenter.value.x) * 0.15, z: mapCenter.value.z + (focus.z - mapCenter.value.z) * 0.15 }
+    mapZoom.value += (Math.max(mapZoom.value, 7) - mapZoom.value) * 0.12
+    if (focus.w !== world.value) world.value = focus.w
+  }
+  const scale = mapZoom.value * dpr
+  const wx = (x: number) => width / 2 + (x - mapCenter.value.x) * scale
+  const wz = (z: number) => height / 2 + (z - mapCenter.value.z) * scale
   context.fillStyle = '#0b0f1a'
   context.fillRect(0, 0, width, height)
-  const step = [16, 64, 256, 1024].find(size => size * mapZoom.value * dpr >= 40) || 1024
-  context.strokeStyle = 'rgba(148,163,184,.12)'
-  context.lineWidth = 1
-  context.fillStyle = 'rgba(148,163,184,.5)'
-  context.font = `${10 * dpr}px ui-monospace, monospace`
-  const left = mapCenter.value.x - width / 2 / (mapZoom.value * dpr)
-  const top = mapCenter.value.z - height / 2 / (mapZoom.value * dpr)
-  for (let x = Math.floor(left / step) * step; x < left + width / (mapZoom.value * dpr); x += step) {
-    const sx = (width / 2) + (x - mapCenter.value.x) * mapZoom.value * dpr
-    context.beginPath(); context.moveTo(sx, 0); context.lineTo(sx, height); context.stroke()
-    context.fillText(String(x), sx + 3, 12 * dpr)
+  const left = mapCenter.value.x - width / 2 / scale, right = mapCenter.value.x + width / 2 / scale
+  const top = mapCenter.value.z - height / 2 / scale, bottom = mapCenter.value.z + height / 2 / scale
+  const minCx = Math.floor(left / 16), maxCx = Math.floor(right / 16), minCz = Math.floor(top / 16), maxCz = Math.floor(bottom / 16)
+  if (maxCx - minCx < 40 && maxCz - minCz < 40) fetchChunks(world.value, minCx, maxCx, minCz, maxCz)
+  const store = chunksFor(world.value)
+  context.imageSmoothingEnabled = mapZoom.value < 2.5
+  if (store) {
+    for (const chunk of store.values()) {
+      if (!chunk.img || chunk.cx < minCx || chunk.cx > maxCx || chunk.cz < minCz || chunk.cz > maxCz) continue
+      context.drawImage(chunk.img, wx(chunk.cx * 16), wz(chunk.cz * 16), 16 * scale + 0.5, 16 * scale + 0.5)
+    }
   }
-  for (let z = Math.floor(top / step) * step; z < top + height / (mapZoom.value * dpr); z += step) {
-    const sy = (height / 2) + (z - mapCenter.value.z) * mapZoom.value * dpr
-    context.beginPath(); context.moveTo(0, sy); context.lineTo(width, sy); context.stroke()
-    context.fillText(String(z), 3, sy - 3)
+  const step = [16, 64, 256, 1024].find(size => size * scale >= 70) || 1024
+  context.strokeStyle = 'rgba(255,255,255,.07)'
+  context.lineWidth = 1
+  context.fillStyle = 'rgba(226,232,240,.55)'
+  context.font = `${10 * dpr}px ui-monospace, monospace`
+  for (let x = Math.floor(left / step) * step; x < right; x += step) { context.beginPath(); context.moveTo(wx(x), 0); context.lineTo(wx(x), height); context.stroke(); context.fillText(String(x), wx(x) + 3, 12 * dpr) }
+  for (let z = Math.floor(top / step) * step; z < bottom; z += step) { context.beginPath(); context.moveTo(0, wz(z)); context.lineTo(width, wz(z)); context.stroke(); context.fillText(String(z), 3, wz(z) - 3) }
+  for (const alert of mapAlerts.value) {
+    if (alert.world && alert.world !== world.value) continue
+    const age = Math.min(1, (Date.now() - alert.at) / (30 * 60000))
+    const ax = wx(alert.x as number), az = wz(alert.z as number)
+    const size = 9 * dpr
+    context.globalAlpha = 1 - age * 0.65
+    context.fillStyle = alert.points >= 8 ? '#ef4444' : '#f59e0b'
+    context.beginPath(); context.moveTo(ax, az - size); context.lineTo(ax + size, az + size * 0.8); context.lineTo(ax - size, az + size * 0.8); context.closePath(); context.fill()
+    context.fillStyle = '#111'; context.font = `bold ${10 * dpr}px system-ui`; context.textAlign = 'center'; context.fillText('!', ax, az + size * 0.6); context.textAlign = 'start'
+    context.globalAlpha = 1
   }
   for (const player of players.value) {
     if (player.w !== world.value) continue
-    const sx = width / 2 + (player.x - mapCenter.value.x) * mapZoom.value * dpr
-    const sy = height / 2 + (player.z - mapCenter.value.z) * mapZoom.value * dpr
+    const sx = wx(player.x), sy = wz(player.z)
     const color = riskColor(player.risk)
     const radians = ((player.yaw + 90) * Math.PI) / 180
-    context.strokeStyle = color
-    context.lineWidth = 2 * dpr
-    context.beginPath(); context.moveTo(sx, sy); context.lineTo(sx + Math.cos(radians) * 16 * dpr, sy + Math.sin(radians) * 16 * dpr); context.stroke()
+    context.strokeStyle = '#000'; context.lineWidth = 4 * dpr
+    context.beginPath(); context.moveTo(sx, sy); context.lineTo(sx + Math.cos(radians) * 18 * dpr, sy + Math.sin(radians) * 18 * dpr); context.stroke()
+    context.strokeStyle = color; context.lineWidth = 2 * dpr
+    context.beginPath(); context.moveTo(sx, sy); context.lineTo(sx + Math.cos(radians) * 18 * dpr, sy + Math.sin(radians) * 18 * dpr); context.stroke()
     context.fillStyle = color
-    context.beginPath(); context.arc(sx, sy, (player.u === watchId.value ? 7 : 5) * dpr, 0, Math.PI * 2); context.fill()
-    if (player.u === watchId.value) { context.strokeStyle = '#fff'; context.lineWidth = 1.5 * dpr; context.stroke() }
-    context.fillStyle = '#e2e8f0'
-    context.font = `${11 * dpr}px system-ui, sans-serif`
-    context.fillText(player.n, sx + 9 * dpr, sy - 7 * dpr)
+    context.beginPath(); context.arc(sx, sy, (player.u === focusId.value ? 8 : 6) * dpr, 0, Math.PI * 2); context.fill()
+    context.strokeStyle = '#fff'; context.lineWidth = 1.5 * dpr; context.stroke()
+    context.font = `600 ${11 * dpr}px system-ui, sans-serif`
+    context.lineWidth = 3 * dpr; context.strokeStyle = 'rgba(0,0,0,.8)'; context.strokeText(player.n, sx + 10 * dpr, sy - 8 * dpr)
+    context.fillStyle = '#f1f5f9'; context.fillText(player.n, sx + 10 * dpr, sy - 8 * dpr)
   }
 }
-function pickPlayer(event: MouseEvent) {
-  const canvas = mapCanvas.value
-  if (!canvas) return null
-  const rect = canvas.getBoundingClientRect()
-  const px = event.clientX - rect.left
-  const pz = event.clientY - rect.top
-  return players.value.find(player => {
-    if (player.w !== world.value) return false
-    const sx = rect.width / 2 + (player.x - mapCenter.value.x) * mapZoom.value
-    const sy = rect.height / 2 + (player.z - mapCenter.value.z) * mapZoom.value
-    return Math.hypot(sx - px, sy - pz) < 10
-  }) || null
+function pickAt(event: MouseEvent) {
+  const rect = mapCanvas.value!.getBoundingClientRect()
+  const px = event.clientX - rect.left, py = event.clientY - rect.top
+  const sx = (x: number) => rect.width / 2 + (x - mapCenter.value.x) * mapZoom.value
+  const sz = (z: number) => rect.height / 2 + (z - mapCenter.value.z) * mapZoom.value
+  const player = players.value.find(item => item.w === world.value && Math.hypot(sx(item.x) - px, sz(item.z) - py) < 11) || null
+  const alert = player ? null : mapAlerts.value.find(item => (!item.world || item.world === world.value) && Math.hypot(sx(item.x as number) - px, sz(item.z as number) - py) < 12) || null
+  return { player, alert }
 }
-function mapDown(event: MouseEvent) {
-  dragging = { x: event.clientX, z: event.clientY, cx: mapCenter.value.x, cz: mapCenter.value.z }
-}
+function mapDown(event: MouseEvent) { dragging = { x: event.clientX, z: event.clientY, cx: mapCenter.value.x, cz: mapCenter.value.z, moved: false } }
 function mapMove(event: MouseEvent) {
   if (dragging) {
-    mapCenter.value = { x: dragging.cx - (event.clientX - dragging.x) / mapZoom.value, z: dragging.cz - (event.clientY - dragging.z) / mapZoom.value }
+    const dx = event.clientX - dragging.x, dy = event.clientY - dragging.z
+    if (Math.abs(dx) + Math.abs(dy) > 4) { dragging.moved = true; focusId.value = '' }
+    if (dragging.moved) mapCenter.value = { x: dragging.cx - dx / mapZoom.value, z: dragging.cz - dy / mapZoom.value }
   } else {
-    hover.value = pickPlayer(event)
+    const hit = pickAt(event)
+    hover.value = hit.player
+    hoverAlert.value = hit.alert
   }
+}
+function mapUp(event: MouseEvent) {
+  const wasDrag = dragging?.moved
+  dragging = null
+  if (wasDrag) return
+  const hit = pickAt(event)
+  if (hit.player) { focusId.value = hit.player.u; watchPlayer(hit.player.u) }
+  else if (hit.alert?.incidentId && can('incidents.view')) openIncident(hit.alert.incidentId)
+  else focusId.value = ''
 }
 function mapWheel(event: WheelEvent) {
   event.preventDefault()
-  mapZoom.value = Math.max(0.2, Math.min(12, mapZoom.value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)))
+  mapZoom.value = Math.max(0.2, Math.min(16, mapZoom.value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)))
 }
 
-// ---------------------------------------------------------------- follow cam (software 3D, no dependencies)
-const blockColors: Record<string, string> = {
-  GRASS_BLOCK: '#5d9b3a', DIRT: '#79553a', STONE: '#7d7d7d', SAND: '#dbcf9a', WATER: '#3b6fd8', SNOW: '#f4f8fb',
-  SNOW_BLOCK: '#f4f8fb', GRAVEL: '#857f7b', OAK_LEAVES: '#3c7a2a', LAVA: '#e0620d', NETHERRACK: '#6d2c2c', END_STONE: '#dcd9a0',
-}
-const blockColor = (name: string) => blockColors[name] ||
-  (name.includes('LEAVES') ? '#3c7a2a' : name.includes('LOG') || name.includes('PLANKS') ? '#8a6a3d' : name.includes('SAND') ? '#dbcf9a'
-    : name.includes('STONE') || name.includes('DEEPSLATE') || name.includes('ORE') ? '#7d7d7d' : name.includes('WATER') ? '#3b6fd8' : '#6b8e5a')
-const shade = (hex: string, factor: number) => {
-  const value = parseInt(hex.slice(1), 16)
-  const channel = (shift: number) => Math.max(0, Math.min(255, Math.round(((value >> shift) & 255) * factor)))
-  return `rgb(${channel(16)},${channel(8)},${channel(0)})`
-}
+// ---------------------------------------------------------------- 3D camera (true third person or orbit)
+const camMode = ref<'third' | 'orbit'>('third')
 let camYaw = 0.6
-let camPitch = 0.55
-let camDistance = 18
+let camPitch = 0.4
+let camDistance = 9
 let camDrag: { x: number; y: number } | null = null
 const smooth = { x: 0, y: 0, z: 0, yaw: 0, set: false }
 
 function project(vx: number, vy: number, vz: number, width: number, height: number) {
-  // rotate about the focus (already subtracted), then perspective
   const cosY = Math.cos(camYaw), sinY = Math.sin(camYaw)
-  const x1 = vx * cosY - vz * sinY
+  const x1 = -vx * cosY + vz * sinY
   const z1 = vx * sinY + vz * cosY
   const cosP = Math.cos(camPitch), sinP = Math.sin(camPitch)
   const y2 = vy * cosP - z1 * sinP
   const z2 = vy * sinP + z1 * cosP + camDistance
-  if (z2 < 0.5) return null
+  if (z2 < 0.4) return null
   const focal = height * 0.95
   return [width / 2 + (x1 / z2) * focal, height / 2 - (y2 / z2) * focal, z2] as const
 }
@@ -279,42 +443,49 @@ function drawCam() {
   const dpr = window.devicePixelRatio || 1
   const width = canvas.clientWidth * dpr
   const height = canvas.clientHeight * dpr
+  if (!width || !height) return
   if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
   const sky = context.createLinearGradient(0, 0, 0, height)
-  sky.addColorStop(0, '#0f172a'); sky.addColorStop(1, '#1e293b')
+  sky.addColorStop(0, '#1d4ed8'); sky.addColorStop(0.55, '#7dd3fc'); sky.addColorStop(1, '#bae6fd')
   context.fillStyle = sky
   context.fillRect(0, 0, width, height)
   const target = watched.value
   if (!target) return
-  if (!smooth.set) { Object.assign(smooth, { x: target.x, y: target.y, z: target.z, yaw: target.yaw, set: true }) }
-  smooth.x += (target.x - smooth.x) * 0.18
-  smooth.y += (target.y - smooth.y) * 0.18
-  smooth.z += (target.z - smooth.z) * 0.18
-  const data = terrain.value
-  if (data) {
-    const side = data.r * 2 + 1
+  if (!smooth.set) Object.assign(smooth, { x: target.x, y: target.y, z: target.z, yaw: target.yaw, set: true })
+  smooth.x += (target.x - smooth.x) * 0.2
+  smooth.y += (target.y - smooth.y) * 0.2
+  smooth.z += (target.z - smooth.z) * 0.2
+  smooth.yaw += (((target.yaw - smooth.yaw + 540) % 360) - 180) * 0.12
+  if (camMode.value === 'third') {
+    camYaw = (-smooth.yaw * Math.PI) / 180
+    camPitch = 0.32
+  }
+  const focusY = smooth.y + 1.6
+  const store = chunksFor(target.w)
+  const cx0 = Math.floor(smooth.x / 16), cz0 = Math.floor(smooth.z / 16)
+  fetchChunks(target.w, cx0 - 4, cx0 + 4, cz0 - 4, cz0 + 4)
+  if (store) {
     const cells: { depth: number; points: (readonly number[])[]; fill: string }[] = []
-    for (let row = 0; row < side; row++) {
-      for (let col = 0; col < side; col++) {
-        const index = row * side + col
-        const top = data.h[index]
-        if (top < -60) continue
-        const wx = data.ox + col - data.r - smooth.x
-        const wz = data.oz + row - data.r - smooth.z
-        const color = blockColor(data.m[data.c[index]] || 'GRASS_BLOCK')
-        const y = top + 1 - smooth.y
-        const corners = [[wx, y, wz], [wx + 1, y, wz], [wx + 1, y, wz + 1], [wx, y, wz + 1]]
-          .map(point => project(point[0], point[1], point[2], width, height))
-        if (corners.some(point => !point)) continue
-        const depth = corners.reduce((sum, point) => sum + point![2], 0) / 4
-        cells.push({ depth, points: corners as number[][], fill: shade(color, 0.75 + ((col + row) % 2) * 0.1) })
-        // cliff face toward neighbouring lower column (south and east) for depth cue
-        const lower = (neighbor: number) => (neighbor >= 0 && neighbor < data.h.length ? data.h[neighbor] : top)
-        const drop = Math.min(4, top - Math.min(lower(index + 1), lower(index + side)))
-        if (drop > 1) {
-          const bottom = [[wx + 1, y, wz + 1], [wx, y, wz + 1], [wx, y - drop, wz + 1], [wx + 1, y - drop, wz + 1]]
-            .map(point => project(point[0], point[1], point[2], width, height))
-          if (!bottom.some(point => !point)) cells.push({ depth: depth + 0.01, points: bottom as number[][], fill: shade(color, 0.5) })
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const chunk = store.get(`${cx0 + dx},${cz0 + dz}`)
+        if (!chunk?.col) continue
+        for (let j = 0; j < 8; j++) {
+          for (let i = 0; i < 8; i++) {
+            const index = j * 8 + i
+            const x0 = chunk.cx * 16 + i * 2 - smooth.x, z0 = chunk.cz * 16 + j * 2 - smooth.z
+            const y = chunk.h[index] + 1 - focusY
+            const corners = [[x0, y, z0], [x0 + 2, y, z0], [x0 + 2, y, z0 + 2], [x0, y, z0 + 2]].map(point => project(point[0], point[1], point[2], width, height))
+            if (corners.some(point => !point)) continue
+            const depth = corners.reduce((sum, point) => sum + point![2], 0) / 4
+            cells.push({ depth, points: corners as unknown as number[][], fill: chunk.col[index] })
+            const lower = Math.min(chunk.h[j * 8 + Math.min(7, i + 1)], chunk.h[Math.min(7, j + 1) * 8 + i])
+            const drop = Math.min(6, chunk.h[index] - lower)
+            if (drop > 1) {
+              const wall = [[x0 + 2, y, z0 + 2], [x0, y, z0 + 2], [x0, y - drop, z0 + 2], [x0 + 2, y - drop, z0 + 2]].map(point => project(point[0], point[1], point[2], width, height))
+              if (!wall.some(point => !point)) cells.push({ depth: depth + 0.01, points: wall as unknown as number[][], fill: shadeColor(blockColor(chunk.m[chunk.c[index]] || 'STONE'), 0.5) })
+            }
+          }
         }
       }
     }
@@ -325,39 +496,49 @@ function drawCam() {
       context.closePath()
       context.fillStyle = cell.fill
       context.fill()
+      context.strokeStyle = cell.fill
+      context.lineWidth = 1
+      context.stroke()
     }
   }
-  // players around the target
-  const others = players.value.filter(player => player.w === target.w && Math.hypot(player.x - target.x, player.z - target.z) < 40)
+  const others = players.value.filter(player => player.w === target.w && Math.hypot(player.x - target.x, player.z - target.z) < 48)
+  others.sort((a, b) => Math.hypot(b.x - smooth.x, b.z - smooth.z) - Math.hypot(a.x - smooth.x, a.z - smooth.z))
   for (const player of others) {
-    const base = project(player.x - smooth.x, player.y - smooth.y, player.z - smooth.z, width, height)
-    const head = project(player.x - smooth.x, player.y + 1.8 - smooth.y, player.z - smooth.z, width, height)
-    if (!base || !head) continue
-    const isTarget = player.u === target.u
-    context.strokeStyle = isTarget ? '#38bdf8' : '#94a3b8'
-    context.lineWidth = Math.max(3, (base[1] - head[1]) * 0.28)
+    const own = player.u === target.u
+    const px = own ? smooth.x : player.x, py = own ? smooth.y : player.y, pz = own ? smooth.z : player.z
+    const foot = project(px - smooth.x, py - focusY, pz - smooth.z, width, height)
+    const head = project(px - smooth.x, py + 1.8 - focusY, pz - smooth.z, width, height)
+    if (!foot || !head) continue
     context.lineCap = 'round'
-    context.beginPath(); context.moveTo(base[0], base[1]); context.lineTo(head[0], head[1]); context.stroke()
+    context.strokeStyle = 'rgba(0,0,0,.5)'; context.lineWidth = Math.max(5, (foot[1] - head[1]) * 0.34)
+    context.beginPath(); context.moveTo(foot[0], foot[1]); context.lineTo(head[0], head[1]); context.stroke()
+    context.strokeStyle = own ? '#38bdf8' : '#e2e8f0'; context.lineWidth = Math.max(3, (foot[1] - head[1]) * 0.26)
+    context.beginPath(); context.moveTo(foot[0], foot[1]); context.lineTo(head[0], head[1]); context.stroke()
     const radians = (player.yaw * Math.PI) / 180
-    const look = project(player.x - smooth.x - Math.sin(radians) * 1.4, player.y + 1.6 - smooth.y, player.z - smooth.z + Math.cos(radians) * 1.4, width, height)
+    const look = project(px - smooth.x - Math.sin(radians) * 1.6, py + 1.6 - focusY, pz - smooth.z + Math.cos(radians) * 1.6, width, height)
     if (look) { context.strokeStyle = '#fbbf24'; context.lineWidth = 2 * dpr; context.beginPath(); context.moveTo(head[0], head[1]); context.lineTo(look[0], look[1]); context.stroke() }
-    context.fillStyle = '#e2e8f0'
-    context.font = `${11 * dpr}px system-ui, sans-serif`
-    context.textAlign = 'center'
-    context.fillText(player.n, head[0], head[1] - 8 * dpr)
-    context.textAlign = 'start'
+    context.font = `600 ${11 * dpr}px system-ui, sans-serif`; context.textAlign = 'center'
+    context.lineWidth = 3 * dpr; context.strokeStyle = 'rgba(0,0,0,.8)'; context.strokeText(player.n, head[0], head[1] - 8 * dpr)
+    context.fillStyle = '#fff'; context.fillText(player.n, head[0], head[1] - 8 * dpr); context.textAlign = 'start'
   }
 }
 function camDown(event: MouseEvent) { camDrag = { x: event.clientX, y: event.clientY } }
 function camMove(event: MouseEvent) {
   if (!camDrag) return
-  camYaw += (event.clientX - camDrag.x) * 0.008
-  camPitch = Math.max(0.15, Math.min(1.45, camPitch + (event.clientY - camDrag.y) * 0.006))
+  if (camMode.value === 'orbit') {
+    camYaw += (event.clientX - camDrag.x) * 0.008
+    camPitch = Math.max(0.12, Math.min(1.45, camPitch + (event.clientY - camDrag.y) * 0.006))
+  }
   camDrag = { x: event.clientX, y: event.clientY }
 }
 function camWheel(event: WheelEvent) {
   event.preventDefault()
-  camDistance = Math.max(6, Math.min(40, camDistance * (event.deltaY < 0 ? 0.9 : 1.1)))
+  camDistance = Math.max(3, Math.min(40, camDistance * (event.deltaY < 0 ? 0.9 : 1.1)))
+}
+function setCamMode(mode: 'third' | 'orbit') {
+  camMode.value = mode
+  camDistance = mode === 'third' ? 8 : 18
+  if (mode === 'orbit') camPitch = 0.55
 }
 
 // ---------------------------------------------------------------- incident replay (top-down + timeline)
@@ -368,7 +549,7 @@ const duration = computed(() => (incident.value?.frames.length ? incident.value.
 function frameAt(time: number) {
   const frames = incident.value?.frames || []
   if (!frames.length) return null
-  let i = frames.findIndex(frame => frame[0] >= time)
+  const i = frames.findIndex(frame => frame[0] >= time)
   if (i <= 0) return frames[0]
   const a = frames[i - 1], b = frames[i]
   const t = (time - a[0]) / Math.max(1, b[0] - a[0])
@@ -421,6 +602,16 @@ const replayInfo = computed(() => {
   return `x ${frame[1].toFixed(1)}  y ${frame[2].toFixed(1)}  z ${frame[3].toFixed(1)}  ·  ${(replayAt.value / 1000).toFixed(1)}s` + (hits.length ? `  ·  hit reach ${hits[0][2]}` : '')
 })
 
+// ---------------------------------------------------------------- inventory grid
+const invBySlot = computed(() => { const map = new Map<number, any[]>(); for (const item of inventory.value || []) map.set(item[0], item); return map })
+const itemLabel = (name: string) => name.split('_').map(part => part[0]).join('').slice(0, 3)
+const itemTint = (name: string) => `hsl(${[...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360} 45% 32%)`
+const prettyItem = (name: string) => name.toLowerCase().replace(/_/g, ' ')
+const slotTitle = (slot: number) => { const item = invBySlot.value.get(slot); return item ? prettyItem(item[1]) + (item[3] ? ' — ' + item[3] : '') : '' }
+const slotStyle = (slot: number) => { const item = invBySlot.value.get(slot); return item ? { background: itemTint(item[1]) } : {} }
+function slotClick(slot: number) { if (invBySlot.value.has(slot) && can('inventory.edit')) takeSlot(slot) }
+const mainRows = [[9, 10, 11, 12, 13, 14, 15, 16, 17], [18, 19, 20, 21, 22, 23, 24, 25, 26], [27, 28, 29, 30, 31, 32, 33, 34, 35], [0, 1, 2, 3, 4, 5, 6, 7, 8]]
+
 function loop(time: number) {
   if (playing.value && incident.value) {
     replayAt.value += time - lastFrameAt
@@ -433,17 +624,30 @@ function loop(time: number) {
   raf = requestAnimationFrame(loop)
 }
 
-watch(serverId, () => { players.value = []; terrain.value = null; watchId.value = ''; incident.value = null; poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}) })
+watch(serverId, () => {
+  players.value = []; watchId.value = ''; focusId.value = ''; incident.value = null; inventory.value = null
+  nextTick(() => {
+    if (tabs.value.length && !tabs.value.some(def => def.name === tab.value)) tab.value = tabs.value[0].name
+  })
+  poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}); loadActions()
+})
 watch(tab, async value => {
   if (value === 'Alerts') loadAlerts().catch(() => {})
   if (value === 'Incidents') loadIncidents().catch(() => {})
+  if (value === 'Console' || value === 'Players') loadActions()
+  if (value === 'Trusted users') loadTrusted().catch(() => {})
   await nextTick()
   if (value === 'Live map') fit()
 })
 onMounted(async () => {
   await loadAll()
-  if (serverId.value) { poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}) }
-  pollTimer = window.setInterval(() => { if (tab.value !== 'Servers') poll() }, 1500)
+  if (serverId.value) { poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}); loadActions() }
+  pollTimer = window.setInterval(() => {
+    if (tab.value === 'Servers' || tab.value === 'Trusted users') return
+    poll()
+    if (tab.value === 'Live map' && Date.now() % 10000 < 1600) loadAlerts().catch(() => {})
+    if (tab.value === 'Console' || tab.value === 'Players') loadActions()
+  }, 1500)
   raf = requestAnimationFrame(loop)
   setTimeout(fit, 1800)
 })
@@ -459,7 +663,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
       </div>
       <div v-if="servers.length" class="pd-switch">
         <select v-model="serverId" aria-label="Server">
-          <option v-for="item in servers" :key="item.id" :value="item.id">{{ item.name }}</option>
+          <option v-for="item in servers" :key="item.id" :value="item.id">{{ item.name }}{{ item.owner === false ? ' (shared)' : '' }}</option>
         </select>
         <span v-if="server" class="pd-pill" :class="{ on: server.online }">{{ server.online ? 'Online' : 'Offline' }}</span>
       </div>
@@ -474,131 +678,238 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 
     <template v-else>
       <div class="pd-shell">
-      <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
-        <button v-for="name in tabs" :key="name" role="tab" :aria-selected="tab === name" :class="{ active: tab === name }" @click="tab = name"><span class="pd-ico" aria-hidden="true">{{ tabIcons[name] }}</span>{{ name }}</button>
-      </nav>
-      <div class="pd-main">
-      <p v-if="error" class="pd-error">{{ error }}</p>
+        <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
+          <button v-for="def in tabs" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><span class="pd-ico" aria-hidden="true">{{ def.icon }}</span>{{ def.name }}</button>
+        </nav>
+        <div class="pd-main">
+          <p v-if="error" class="pd-error">{{ error }}</p>
 
-      <div v-if="server && tab !== 'Servers'" class="pd-stats">
-        <div><span>Players</span><strong>{{ server.players ?? 0 }}</strong></div>
-        <div><span>TPS</span><strong>{{ server.tps ?? '–' }}</strong></div>
-        <div><span>Plugin</span><strong>{{ server.pluginVersion || '–' }}</strong></div>
-        <div><span>Minecraft</span><strong>{{ server.minecraftVersion || '–' }}</strong></div>
-        <div><span>Last sync</span><strong>{{ ago(server.lastSeenAt) }}</strong></div>
-      </div>
-
-      <div v-if="!servers.length && tab !== 'Servers'" class="pd-card">
-        <h2>Connect your first server</h2>
-        <p>Setting up your server automatically…</p>
-      </div>
-
-      <div v-show="tab === 'Live map' && servers.length" class="pd-split">
-        <div class="pd-canvas-wrap">
-          <canvas ref="mapCanvas" class="pd-canvas" @mousedown="mapDown" @mousemove="mapMove" @mouseup="dragging = null" @mouseleave="dragging = null" @wheel="mapWheel" />
-          <div class="pd-canvas-tools">
-            <select v-if="worlds.length > 1" v-model="world"><option v-for="name in worlds" :key="name">{{ name }}</option></select>
-            <button @click="fit">Fit</button>
+          <div v-if="server && !['Servers', 'Trusted users'].includes(tab)" class="pd-stats">
+            <div><span>Players</span><strong>{{ server.players ?? 0 }}</strong></div>
+            <div><span>TPS</span><strong>{{ server.tps ?? '–' }}</strong></div>
+            <div><span>Plugin</span><strong>{{ server.pluginVersion || '–' }}</strong></div>
+            <div><span>Minecraft</span><strong>{{ server.minecraftVersion || '–' }}</strong></div>
+            <div><span>Last sync</span><strong>{{ ago(server.lastSeenAt) }}</strong></div>
           </div>
-          <div v-if="hover" class="pd-tip"><strong>{{ hover.n }}</strong> {{ hover.item }} · {{ hover.hp }} HP · {{ hover.ping }} ms · risk {{ hover.risk }}</div>
-        </div>
-        <aside class="pd-list">
-          <h3>Players ({{ players.length }})</h3>
-          <button v-for="player in [...players].sort((a, b) => b.risk - a.risk)" :key="player.u" class="pd-row" @click="watchPlayer(player.u)">
-            <i :style="{ background: riskColor(player.risk) }" />
-            <span>{{ player.n }}</span><small>risk {{ player.risk }}</small>
-          </button>
-          <p v-if="!players.length" class="pd-muted">No player data yet.</p>
-        </aside>
-      </div>
 
-      <div v-show="tab === 'Follow cam' && servers.length" class="pd-split">
-        <div class="pd-canvas-wrap">
-          <canvas ref="camCanvas" class="pd-canvas" @mousedown="camDown" @mousemove="camMove" @mouseup="camDrag = null" @mouseleave="camDrag = null" @wheel="camWheel" />
-          <p v-if="!watched" class="pd-empty">Pick a player from the map list to follow them in 3D.</p>
-          <div v-else class="pd-tip"><strong>{{ watched.n }}</strong> {{ watched.item }} · {{ watched.hp }} HP · risk {{ watched.risk }} · drag to orbit, scroll to zoom</div>
-        </div>
-        <aside class="pd-list">
-          <h3>Follow</h3>
-          <button v-for="player in players" :key="player.u" class="pd-row" :class="{ active: player.u === watchId }" @click="watchPlayer(player.u)">
-            <i :style="{ background: riskColor(player.risk) }" /><span>{{ player.n }}</span>
-          </button>
-          <p class="pd-muted">Terrain refreshes every few seconds for the player you follow.</p>
-        </aside>
-      </div>
+          <div v-if="!servers.length" class="pd-card">
+            <h2>Connecting your server…</h2>
+            <p>Setting up your server automatically.</p>
+          </div>
 
-      <div v-if="tab === 'Incidents'" class="pd-split">
-        <aside class="pd-list">
-          <h3>Incident replays</h3>
-          <button v-for="item in incidents" :key="item.id" class="pd-row" :class="{ active: incident?.id === item.id }" @click="openIncident(item.id)">
-            <i :style="{ background: riskColor(item.points * 5) }" />
-            <span>{{ item.player }} · {{ item.check }}</span><small>{{ ago(item.at) }}</small>
-          </button>
-          <p v-if="!incidents.length" class="pd-muted">No incidents recorded yet.</p>
-        </aside>
-        <div class="pd-card pd-replay">
-          <template v-if="incident">
-            <h2>{{ incident.player }} — {{ incident.check }}</h2>
-            <p class="pd-muted">{{ incident.detail }}</p>
-            <canvas ref="replayCanvas" class="pd-canvas short" />
-            <div class="pd-controls">
-              <button @click="playing = !playing">{{ playing ? 'Pause' : 'Play' }}</button>
-              <input v-model.number="replayAt" type="range" min="0" :max="duration" step="50" @input="playing = false">
+          <!-- LIVE MAP -->
+          <div v-show="tab === 'Live map' && servers.length" class="pd-split">
+            <div class="pd-canvas-wrap">
+              <canvas ref="mapCanvas" class="pd-canvas" @mousedown="mapDown" @mousemove="mapMove" @mouseup="mapUp" @mouseleave="dragging = null" @wheel="mapWheel" />
+              <div class="pd-canvas-tools">
+                <select v-if="worlds.length > 1" v-model="world"><option v-for="name in worlds" :key="name">{{ name }}</option></select>
+                <button @click="fit">Fit all</button>
+              </div>
+              <div v-if="focusPlayer" class="pd-focus">
+                <strong>{{ focusPlayer.n }}</strong>
+                <span>{{ focusPlayer.item }} · {{ focusPlayer.hp }} HP · {{ focusPlayer.ping }} ms · risk {{ focusPlayer.risk }}</span>
+                <span>{{ Math.round(focusPlayer.x) }}, {{ Math.round(focusPlayer.y) }}, {{ Math.round(focusPlayer.z) }}</span>
+                <div>
+                  <button v-if="can('follow.view')" @click="tab = 'Follow cam'">🎥 Third person</button>
+                  <button v-if="can('inventory.view')" @click="tab = 'Players'">🎒 Inventory</button>
+                  <button @click="focusId = ''">Close</button>
+                </div>
+              </div>
+              <div v-else-if="hover" class="pd-tip"><strong>{{ hover.n }}</strong> {{ hover.item }} · {{ hover.hp }} HP · risk {{ hover.risk }} — click to zoom</div>
+              <div v-else-if="hoverAlert" class="pd-tip">⚠ <strong>{{ hoverAlert.player }}</strong> {{ hoverAlert.check }} · {{ ago(hoverAlert.at) }}<span v-if="hoverAlert.incidentId"> — click for replay</span></div>
+              <div class="pd-legend"><i class="tri" /> recent alert (30 min) · click a player to zoom in</div>
             </div>
-            <p class="pd-mono">{{ replayInfo }}</p>
-            <div class="pd-ai">
-              <button :disabled="aiBusy" @click="explain">{{ aiText ? 'AI summary' : aiBusy ? 'Analyzing…' : 'Explain with AI' }}</button>
-              <p v-if="aiText">{{ aiText }}</p>
-              <small v-else class="pd-muted">Short, cached analysis. Counts toward a small daily quota.</small>
+            <aside class="pd-list">
+              <h3>Players ({{ players.length }})</h3>
+              <button v-for="player in [...players].sort((a, b) => b.risk - a.risk)" :key="player.u" class="pd-row" :class="{ active: player.u === focusId }" @click="focusId = player.u; watchPlayer(player.u)">
+                <i :style="{ background: riskColor(player.risk) }" />
+                <span>{{ player.n }}</span><small>risk {{ player.risk }}</small>
+              </button>
+              <p v-if="!players.length" class="pd-muted">No player data yet.</p>
+            </aside>
+          </div>
+
+          <!-- FOLLOW CAM -->
+          <div v-show="tab === 'Follow cam' && servers.length" class="pd-split">
+            <div class="pd-canvas-wrap">
+              <canvas ref="camCanvas" class="pd-canvas" @mousedown="camDown" @mousemove="camMove" @mouseup="camDrag = null" @mouseleave="camDrag = null" @wheel="camWheel" />
+              <div class="pd-canvas-tools">
+                <button :class="{ solid: camMode === 'third' }" @click="setCamMode('third')">Third person</button>
+                <button :class="{ solid: camMode === 'orbit' }" @click="setCamMode('orbit')">Orbit</button>
+              </div>
+              <p v-if="!watched" class="pd-empty">Pick a player to follow them in 3D.</p>
+              <div v-else class="pd-tip"><strong>{{ watched.n }}</strong> {{ watched.item }} · {{ watched.hp }} HP · risk {{ watched.risk }} · scroll to zoom{{ camMode === 'orbit' ? ', drag to orbit' : '' }}</div>
             </div>
-          </template>
-          <p v-else class="pd-muted">Select an incident to replay the last seconds before the flag.</p>
-        </div>
-      </div>
+            <aside class="pd-list">
+              <h3>Follow</h3>
+              <button v-for="player in players" :key="player.u" class="pd-row" :class="{ active: player.u === watchId }" @click="watchPlayer(player.u)">
+                <i :style="{ background: riskColor(player.risk) }" /><span>{{ player.n }}</span>
+              </button>
+              <p class="pd-muted">Surface terrain fills in as players explore (2-block resolution).</p>
+            </aside>
+          </div>
 
-      <div v-if="tab === 'Alerts'" class="pd-card">
-        <div v-for="alert in alerts" :key="alert.id" class="pd-alert">
-          <span class="pd-time">{{ ago(alert.at) }}</span>
-          <strong>{{ alert.player }}</strong>
-          <span class="pd-check">{{ alert.check }}</span>
-          <span class="pd-muted">{{ alert.detail }}</span>
-          <button v-if="alert.incidentId" class="pd-link" @click="openIncident(alert.incidentId)">Replay</button>
-        </div>
-        <p v-if="!alerts.length" class="pd-muted">No alerts yet.</p>
-      </div>
+          <!-- PLAYERS / INVENTORY -->
+          <div v-if="tab === 'Players'" class="pd-split">
+            <div class="pd-card">
+              <template v-if="watched">
+                <h2>{{ watched.n }}</h2>
+                <p class="pd-muted">{{ watched.item }} · {{ watched.hp }} HP · {{ watched.gm }} · {{ watched.ping }} ms · risk {{ watched.risk }}</p>
+                <div class="pd-btns">
+                  <button v-if="can('players.message')" @click="messageWatched">✉️ Message</button>
+                  <button v-if="can('players.kick')" class="danger" @click="kickWatched">👢 Kick</button>
+                </div>
+                <template v-if="can('inventory.view')">
+                  <h3>Inventory</h3>
+                  <p v-if="!inventory" class="pd-muted">Loading inventory… (needs remote inventory enabled in config.yml)</p>
+                  <div v-else class="pd-inv">
+                    <div class="pd-inv-row armor">
+                      <div v-for="slot in [39, 38, 37, 36, 40]" :key="slot" class="pd-slot" :class="{ full: invBySlot.has(slot) }" :style="slotStyle(slot)" :title="slotTitle(slot)" @click="slotClick(slot)">
+                        <template v-if="invBySlot.has(slot)">{{ itemLabel(invBySlot.get(slot)![1]) }}<small>{{ invBySlot.get(slot)![2] }}</small></template>
+                      </div>
+                    </div>
+                    <div v-for="row in mainRows" :key="row[0]" class="pd-inv-row" :class="{ hotbar: row[0] === 0 }">
+                      <div v-for="slot in row" :key="slot" class="pd-slot" :class="{ full: invBySlot.has(slot) }" :style="slotStyle(slot)" :title="slotTitle(slot)" @click="slotClick(slot)">
+                        <template v-if="invBySlot.has(slot)">{{ itemLabel(invBySlot.get(slot)![1]) }}<small>{{ invBySlot.get(slot)![2] }}</small></template>
+                      </div>
+                    </div>
+                  </div>
+                  <p v-if="can('inventory.edit')" class="pd-muted">Click an item to take it from the player.</p>
+                </template>
+                <form v-if="can('inventory.edit')" class="pd-form" @submit.prevent="giveItem">
+                  <input v-model="giveMaterial" placeholder="DIAMOND_SWORD" maxlength="40">
+                  <input v-model.number="giveAmount" type="number" min="1" max="64" style="width: 70px">
+                  <button>🎁 Give item</button>
+                </form>
+                <p v-if="actionNotice" class="pd-muted">{{ actionNotice }}</p>
+              </template>
+              <p v-else class="pd-muted">Choose a player from the list.</p>
+            </div>
+            <aside class="pd-list">
+              <h3>Players</h3>
+              <button v-for="player in players" :key="player.u" class="pd-row" :class="{ active: player.u === watchId }" @click="watchPlayer(player.u)">
+                <i :style="{ background: riskColor(player.risk) }" /><span>{{ player.n }}</span>
+              </button>
+            </aside>
+          </div>
 
-      <div v-if="tab === 'Servers'" class="pd-card">
-        <h2>Connected servers</h2>
-        <div v-for="item in servers" :key="item.id" class="pd-alert">
-          <strong>{{ item.name }}</strong>
-          <span class="pd-pill" :class="{ on: item.online }">{{ item.online ? 'Online' : 'Offline' }}</span>
-          <span class="pd-muted">token …{{ item.tokenHint }}</span>
-          <button class="pd-link" @click="rotate(item.id)">Rotate token</button>
-          <button class="pd-link danger" @click="remove(item.id)">Disconnect</button>
-        </div>
-        <div class="pd-form">
-          <button :disabled="busy" @click="createServer()">➕ Add another server</button>
-        </div>
-        <div v-if="newToken" class="pd-token">
-          <p>Copy this token now — it is shown once. Add it to Gladiator's <code>config.yml</code>:</p>
-          <pre>dashboard:
+          <!-- INCIDENTS -->
+          <div v-if="tab === 'Incidents'" class="pd-split">
+            <aside class="pd-list">
+              <h3>Incident replays</h3>
+              <button v-for="item in incidents" :key="item.id" class="pd-row" :class="{ active: incident?.id === item.id }" @click="openIncident(item.id)">
+                <i :style="{ background: riskColor(item.points * 5) }" />
+                <span>{{ item.player }} · {{ item.check }}</span><small>{{ ago(item.at) }}</small>
+              </button>
+              <p v-if="!incidents.length" class="pd-muted">No incidents recorded yet.</p>
+            </aside>
+            <div class="pd-card pd-replay">
+              <template v-if="incident">
+                <h2>{{ incident.player }} — {{ incident.check }}</h2>
+                <p class="pd-muted">{{ incident.detail }}</p>
+                <canvas ref="replayCanvas" class="pd-canvas short" />
+                <div class="pd-controls">
+                  <button @click="playing = !playing">{{ playing ? 'Pause' : 'Play' }}</button>
+                  <input v-model.number="replayAt" type="range" min="0" :max="duration" step="50" @input="playing = false">
+                </div>
+                <p class="pd-mono">{{ replayInfo }}</p>
+                <div v-if="can('ai.use')" class="pd-ai">
+                  <button :disabled="aiBusy" @click="explain">{{ aiText ? 'AI summary' : aiBusy ? 'Analyzing…' : 'Explain with AI' }}</button>
+                  <p v-if="aiText">{{ aiText }}</p>
+                  <small v-else class="pd-muted">Short, cached analysis. Counts toward a small daily quota.</small>
+                </div>
+              </template>
+              <p v-else class="pd-muted">Select an incident to replay the last seconds before the flag.</p>
+            </div>
+          </div>
+
+          <!-- ALERTS -->
+          <div v-if="tab === 'Alerts'" class="pd-card">
+            <div v-for="alert in alerts" :key="alert.id" class="pd-alert">
+              <span class="pd-time">{{ ago(alert.at) }}</span>
+              <strong>{{ alert.player }}</strong>
+              <span class="pd-check">{{ alert.check }}</span>
+              <span class="pd-muted">{{ alert.detail }}</span>
+              <button v-if="alert.incidentId && can('incidents.view')" class="pd-link" @click="openIncident(alert.incidentId)">Replay</button>
+            </div>
+            <p v-if="!alerts.length" class="pd-muted">No alerts yet.</p>
+          </div>
+
+          <!-- CONSOLE -->
+          <div v-if="tab === 'Console'" class="pd-card">
+            <h2>Remote actions</h2>
+            <p class="pd-muted">Every action is logged with who ran it. The server must allow it under <code>dashboard.remote-actions</code> in Gladiator's config.yml.</p>
+            <form v-if="can('command.run')" class="pd-form pd-console" @submit.prevent="runConsole">
+              <span class="pd-prompt">/</span>
+              <input v-model="consoleLine" placeholder="say Hello everyone" maxlength="200" autocomplete="off">
+              <button>Run</button>
+            </form>
+            <p v-if="actionNotice" class="pd-muted">{{ actionNotice }}</p>
+            <h3>Recent actions</h3>
+            <div v-for="action in actions" :key="action.id" class="pd-alert">
+              <span class="pd-time">{{ ago(action.at) }}</span>
+              <strong>{{ action.actor }}</strong>
+              <span class="pd-check">{{ action.kind }}</span>
+              <span class="pd-muted">{{ action.payload.command ? '/' + action.payload.command : action.payload.material || action.payload.reason || action.payload.text || ('slot ' + action.payload.slot) }}</span>
+              <span class="pd-pill" :class="{ on: action.status === 'done' }">{{ action.status }}</span>
+              <small class="pd-muted">{{ action.result }}</small>
+            </div>
+            <p v-if="!actions.length" class="pd-muted">Nothing run yet.</p>
+          </div>
+
+          <!-- TRUSTED USERS -->
+          <div v-if="tab === 'Trusted users'" class="pd-card">
+            <h2>Trusted users</h2>
+            <p class="pd-muted">Give people with a Lumen account access to your dashboards. They only get the permissions you tick, and lose access if your license lapses.</p>
+            <form class="pd-form" @submit.prevent="addTrusted">
+              <input v-model="trustName" placeholder="Discord username" maxlength="40" required>
+              <button>➕ Add trusted user</button>
+            </form>
+            <p v-if="trustNotice" class="pd-error">{{ trustNotice }}</p>
+            <div v-for="user in trusted" :key="user.id" class="pd-trusted">
+              <div class="pd-trusted-head"><strong>{{ user.name }}</strong><button class="pd-link danger" @click="removeTrusted(user)">Remove</button></div>
+              <label v-for="perm in allPerms" :key="perm" class="pd-perm">
+                <input type="checkbox" :checked="user.perms.includes(perm)" @change="togglePerm(user, perm)">
+                {{ PERM_LABELS[perm] || perm }}
+                <em v-if="['command.run', 'inventory.edit', 'players.kick'].includes(perm)">sensitive</em>
+              </label>
+            </div>
+            <p v-if="!trusted.length" class="pd-muted">Nobody added yet.</p>
+          </div>
+
+          <!-- SERVERS -->
+          <div v-if="tab === 'Servers'" class="pd-card">
+            <h2>Connected servers</h2>
+            <div v-for="item in servers.filter(entry => entry.owner)" :key="item.id" class="pd-alert">
+              <strong>{{ item.name }}</strong>
+              <span class="pd-pill" :class="{ on: item.online }">{{ item.online ? 'Online' : 'Offline' }}</span>
+              <span class="pd-muted">token …{{ item.tokenHint }}</span>
+              <button class="pd-link" @click="rotate(item.id)">Rotate token</button>
+              <button class="pd-link danger" @click="remove(item.id)">Disconnect</button>
+            </div>
+            <div class="pd-form">
+              <button :disabled="busy" @click="createServer()">➕ Add another server</button>
+            </div>
+            <div v-if="newToken" class="pd-token">
+              <p>Copy this token now — it is shown once. Add it to Gladiator's <code>config.yml</code>:</p>
+              <pre>dashboard:
   enabled: true
   token: "{{ newToken }}"</pre>
+            </div>
+          </div>
         </div>
-      </div>
-      </div>
       </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.pd { max-width: 1180px; margin: 0 auto; padding: 24px 20px 64px; }
+.pd { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
 .pd-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .pd-head h1 { margin: 0; font-size: 28px; border: 0; }
 .pd-eyebrow { margin: 0 0 2px; color: var(--vp-c-brand-1); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
 .pd-switch { display: flex; align-items: center; gap: 10px; }
-.pd select, .pd input[type='text'], .pd input:not([type]) { padding: 7px 10px; border: 1px solid var(--vp-c-divider); border-radius: 8px; background: var(--vp-c-bg-soft); color: var(--vp-c-text-1); font: inherit; font-size: 13px; }
+.pd select, .pd input:not([type]), .pd input[type='number'] { padding: 7px 10px; border: 1px solid var(--vp-c-divider); border-radius: 8px; background: var(--vp-c-bg-soft); color: var(--vp-c-text-1); font: inherit; font-size: 13px; }
 .pd-shell { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; }
 .pd-main { min-width: 0; }
 .pd-tabs { display: flex; flex-direction: column; gap: 4px; position: sticky; top: calc(var(--vp-nav-height, 64px) + 12px); padding: 8px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: var(--vp-c-bg-soft); }
@@ -607,18 +918,27 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-tabs button.active { background: var(--vp-c-bg); color: var(--vp-c-text-1); box-shadow: 0 1px 6px rgb(0 0 0 / 25%); }
 .pd-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .pd-stats div, .pd-card { padding: 12px 14px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: var(--vp-c-bg-soft); }
+.pd-card h2 { margin: 0 0 6px; border: 0; padding: 0; font-size: 18px; }
+.pd-card h3 { margin: 16px 0 8px; font-size: 14px; }
 .pd-stats span { display: block; color: var(--vp-c-text-3); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
 .pd-stats strong { font-size: 18px; }
 .pd-split { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; }
 .pd-canvas-wrap { position: relative; overflow: hidden; border: 1px solid var(--vp-c-divider); border-radius: 12px; }
-.pd-canvas { display: block; width: 100%; height: 520px; cursor: grab; }
+.pd-canvas { display: block; width: 100%; height: 540px; cursor: grab; }
 .pd-canvas.short { height: 320px; border-radius: 8px; cursor: default; }
 .pd-canvas-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
-.pd-canvas-tools button, .pd-controls button, .pd-ai button, .pd-form button { padding: 6px 12px; border: 1px solid var(--vp-c-brand-1); border-radius: 8px; background: transparent; color: var(--vp-c-brand-1); font: inherit; font-size: 12px; cursor: pointer; }
+.pd-canvas-tools button, .pd-controls button, .pd-ai button, .pd-form button, .pd-btns button, .pd-focus button { padding: 6px 12px; border: 1px solid var(--vp-c-brand-1); border-radius: 8px; background: rgb(8 12 24 / 55%); color: var(--vp-c-brand-1); font: inherit; font-size: 12px; cursor: pointer; }
+.pd-canvas-tools button.solid { background: var(--vp-c-brand-1); color: #fff; }
+.pd-btns { display: flex; gap: 8px; margin: 10px 0; }
+.pd-btns .danger { border-color: #f87171; color: #f87171; }
 .pd-ai button:disabled, .pd-form button:disabled { opacity: .5; cursor: wait; }
-.pd-tip { position: absolute; left: 10px; bottom: 10px; padding: 6px 10px; border-radius: 8px; background: rgb(8 12 24 / 85%); color: #e2e8f0; font-size: 12px; }
-.pd-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #94a3b8; font-size: 13px; }
-.pd-list { display: flex; flex-direction: column; gap: 4px; max-height: 560px; overflow-y: auto; }
+.pd-tip { position: absolute; left: 10px; bottom: 34px; padding: 6px 10px; border-radius: 8px; background: rgb(8 12 24 / 88%); color: #e2e8f0; font-size: 12px; }
+.pd-legend { position: absolute; left: 10px; bottom: 8px; color: rgb(226 232 240 / 70%); font-size: 11px; text-shadow: 0 1px 3px #000; }
+.pd-legend .tri { display: inline-block; width: 0; height: 0; margin-right: 4px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 9px solid #f59e0b; }
+.pd-focus { position: absolute; left: 10px; top: 10px; display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: rgb(8 12 24 / 90%); color: #e2e8f0; font-size: 12px; }
+.pd-focus div { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.pd-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #0f172a; font-size: 13px; }
+.pd-list { display: flex; flex-direction: column; gap: 4px; max-height: 580px; overflow-y: auto; }
 .pd-list h3 { margin: 0 0 6px; font-size: 13px; color: var(--vp-c-text-2); }
 .pd-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: var(--vp-c-bg-soft); color: var(--vp-c-text-1); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .pd-row:hover, .pd-row.active { border-color: var(--vp-c-brand-1); }
@@ -637,9 +957,23 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-check { padding: 1px 8px; border-radius: 6px; background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); font-size: 11px; }
 .pd-link { padding: 0; border: 0; background: none; color: var(--vp-c-brand-1); font: inherit; font-size: 12px; cursor: pointer; }
 .pd-link.danger { color: #f87171; }
-.pd-form { display: flex; gap: 8px; margin-top: 14px; }
+.pd-form { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.pd-form input { flex: 1; min-width: 140px; }
+.pd-console { align-items: center; }
+.pd-prompt { font-family: ui-monospace, monospace; color: var(--vp-c-brand-1); }
 .pd-token pre { margin: 8px 0 0; padding: 12px; border-radius: 8px; background: var(--vp-c-bg); font-size: 12px; overflow-x: auto; }
 .pd-error { color: var(--vp-c-danger-1); font-size: 13px; }
 .pd-locked { text-align: center; padding: 40px 20px; }
-@media (max-width: 860px) { .pd-shell { grid-template-columns: 1fr; } .pd-tabs { flex-direction: row; position: static; overflow-x: auto; } .pd-split { grid-template-columns: 1fr; } .pd-canvas { height: 380px; } .pd-list { max-height: 240px; } }
+.pd-trusted { margin-top: 14px; padding: 12px; border: 1px solid var(--vp-c-divider); border-radius: 10px; }
+.pd-trusted-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.pd-perm { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; }
+.pd-perm em { padding: 0 6px; border-radius: 6px; background: rgb(248 113 113 / 18%); color: #f87171; font-size: 10px; font-style: normal; text-transform: uppercase; }
+.pd-inv { display: grid; gap: 4px; max-width: 420px; margin: 8px 0; }
+.pd-inv-row { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
+.pd-inv-row.armor { grid-template-columns: repeat(5, 1fr); max-width: 230px; margin-bottom: 6px; }
+.pd-inv-row.hotbar { margin-top: 6px; }
+.pd-slot { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--vp-c-divider); border-radius: 6px; background: var(--vp-c-bg); color: #fff; font-size: 10px; font-weight: 700; }
+.pd-slot.full { cursor: pointer; border-color: rgb(255 255 255 / 25%); }
+.pd-slot small { position: absolute; right: 3px; bottom: 1px; font-size: 9px; }
+@media (max-width: 860px) { .pd-shell { grid-template-columns: 1fr; } .pd-tabs { flex-direction: row; position: static; overflow-x: auto; } .pd-split { grid-template-columns: 1fr; } .pd-canvas { height: 400px; } .pd-list { max-height: 240px; } }
 </style>
