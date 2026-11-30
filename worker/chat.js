@@ -10,6 +10,7 @@ import { staffLicenseKey } from './staff-license-key.js'
 import { backfillMemberPoints } from './lumen-points.js'
 import { reconcileShopCoupons } from './points-shop.js'
 import { saveLicensePointsChoice } from './license-points.js'
+import { syncRoleLicenses } from './role-licenses.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -1310,6 +1311,7 @@ export default {
       cleanupPluginDashboard(env).catch(error => console.error('Plugin dashboard cleanup failed:', error instanceof Error ? error.message : 'Unknown error')),
       cleanupAssistant(env).catch(() => undefined),
       backfillMemberPoints(env).catch(error => console.error('Lumen Points backfill failed:', error instanceof Error ? error.message : 'Unknown error')),
+      syncRoleLicenses(env).catch(error => console.error('Discord role license sync failed:', error instanceof Error ? error.message : 'Unknown error')),
       reconcileShopCoupons(env).catch(error => console.error('Points shop reconciliation failed:', error instanceof Error ? error.message : 'Unknown error')),
     ]))
   },

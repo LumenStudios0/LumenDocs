@@ -13,6 +13,10 @@ description: Get a Lumen license, connect a purchase, and set up server IPs.
 4. Add your Minecraft server's public IPv4 or IPv6 address under **Manage server IPs**. My licenses shows your current allowance, including any eligible loyalty benefit when enabled on the licensing service. A key with no allowed IP cannot validate.
 5. Restart the server and check the plugin startup log. If it reports a license problem, open a [License support request](/reports/) with the plugin name and sanitized error message.
 
+## Licenses from Discord roles
+
+If you receive a product role on the Lumen Discord server (for example **Gladiator** or **LumenDuels**) and your Discord account is connected to the website, your license is created for you automatically, usually within five minutes, and you get a notification in the bell. You only ever receive one license per product this way: if you already own it, or staff revoked it, nothing new is created. Roles that are not a product (for example setup or helper roles) do nothing. If your role does not give you a license, sign in to the website once with the same Discord account, then ask in a [support request](/reports/).
+
 Keep the license key private. Never post it, a plugin token, passwords, or a full server config in a support request or public repository. If you claim a BuiltByBit purchase for the first time and receive a new shared key, replace any old keys in your plugin configs and add your server IPs again.
 
 <p class="license-cta">

@@ -355,3 +355,15 @@ The secret `/extinction` page can show a site-wide total of unique browsers that
 6. Push a commit to `main` to rebuild the Pages site with the counter endpoint.
 
 The browser creates one random ID and retains it in local storage. The Worker hashes that ID before storing it in D1, so only a unique-browser total and discovery timestamp are retained; raw IDs and IP addresses are not stored. This is an approximate browser count, not a count of verified individual people.
+
+
+## Licenses from Discord roles
+
+A scheduled job (every five minutes) gives a member their license when they hold a product role on the Discord server and their Discord account is connected to the website. Setup:
+
+1. In the Discord Developer Portal, open the bot application, **Bot**, and turn on the **Server Members Intent**. Make sure the bot is in the server.
+2. Store the bot token and the server (guild) ID on the Worker: `npx wrangler secret put DISCORD_BOT_TOKEN` and `npx wrangler secret put DISCORD_GUILD_ID`. Without both, the job does nothing.
+3. Roles map to products by name (ignoring case, spaces and punctuation) against the registered product ID or name, so a role called `LumenDuels` matches the product `lumenduels`. For anything else set `ROLE_LICENSE_MAP` to JSON such as `{"<role id or name>": "<product id>"}`.
+4. Only active registered products are matched. Roles such as "Duels Setup" that match no product are ignored.
+
+Each member and product is claimed in `role_license_grants` before the license is created, so it is granted at most once even if the license is later revoked or deleted, or two runs overlap. A member who already holds the product is recorded and left alone. Removing a role never revokes a license. Role grants save a "no Lumen Points" choice, so they are not counted as purchases. The audit trail records `license.role_grant_succeeded`, and the member gets a license notification linking to My licenses. Apply migration `0041_role_license_grants.sql` through the Worker deployment workflow.
