@@ -4,6 +4,7 @@ import { accountRequest } from './licensing-api'
 import PdIcon from './PdIcon.vue'
 import PdStaff from './PdStaff.vue'
 import PdModules from './PdModules.vue'
+import PdBanWave from './PdBanWave.vue'
 
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
 type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
@@ -28,6 +29,7 @@ const TAB_DEFS = [
   { name: 'Analytics', icon: 'heat', perm: 'analytics.view', group: 'advanced' },
   { name: 'AI summaries', icon: 'spark', perm: 'ai.use', group: 'advanced' },
   { name: 'Modules', icon: 'shield', perm: 'modules.view', group: 'advanced' },
+  { name: 'Ban wave', icon: 'gavel', perm: 'banwave.view', group: 'advanced' },
   { name: 'Roles', icon: 'key', perm: 'servers.manage', group: 'advanced' },
   { name: 'Trusted users', icon: 'shield', perm: 'trusted.manage', group: 'advanced' },
   { name: 'Servers', icon: 'server', perm: 'servers.manage', group: 'advanced' },
@@ -43,7 +45,7 @@ const PERM_LABELS: Record<string, string> = {
   'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
   'players.message': 'Message players', 'command.run': 'Run console commands', 'profiles.view': 'Player profiles', 'notes.manage': 'Case notes & watchlist',
   'analytics.view': 'Heatmap, trends & health', 'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'players.mute': 'Mute players', 'players.ban': 'Ban players', 'players.spectate': 'Teleport spectate',
-  'modules.view': 'View module settings', 'modules.edit': 'Edit modules, settings & ore lists',
+  'banwave.view': 'View the ban wave queue', 'banwave.manage': 'Run and edit ban waves', 'modules.view': 'View module settings', 'modules.edit': 'Edit modules, settings & ore lists',
 }
 
 const tab = ref<string>('Overview')
@@ -75,6 +77,20 @@ const actionNotice = ref('')
 const gladiator = computed(() => plugins.value.find(plugin => plugin.id === 'gladiator'))
 const server = computed(() => servers.value.find(item => item.id === serverId.value))
 const can = (perm: string) => !!server.value?.perms?.includes(perm)
+const menuOpen = ref(false)
+function pickServer(id: string) { serverId.value = id; menuOpen.value = false }
+function closeMenu(event: MouseEvent) { if (!(event.target as HTMLElement | null)?.closest?.('.pd-menu')) menuOpen.value = false }
+onMounted(() => document.addEventListener('click', closeMenu))
+onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
+async function queueWatched() {
+  if (!watched.value) return
+  const reason = prompt(`Queue ${watched.value.n} for the next ban wave? Reason:`, 'Cheating')
+  if (reason === null) return
+  try {
+    await accountRequest(`${base.value}/banwave/action`, { method: 'POST', body: JSON.stringify({ kind: 'banwave_add', player: watched.value.u, name: watched.value.n, reason }) })
+    error.value = ''
+  } catch (failure: any) { error.value = failure?.message || 'Could not queue the player.' }
+}
 const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'any' ? true : def.perm === 'actions'
   ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
 const watched = computed(() => players.value.find(player => player.u === watchId.value))
@@ -690,15 +706,26 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 
 <template>
   <section class="pd">
+    <div class="pd-bg" aria-hidden="true" :style="{ backgroundImage: 'url(/assets/gladiator/lightning-bg.jpg)' }"></div>
     <header class="pd-head">
-      <div>
-        <p class="pd-eyebrow">Plugin dashboards</p>
-        <h1>Gladiator</h1>
+      <div class="pd-hero">
+        <h1 class="pd-sr">Gladiator dashboard</h1>
+        <div class="pd-banner" role="img" aria-label="Gladiator" :style="{ backgroundImage: 'url(/assets/gladiator/logo-banner.jpg)' }"></div>
+        <p class="pd-eyebrow">Server control center</p>
       </div>
       <div v-if="servers.length" class="pd-switch">
-        <select v-model="serverId" aria-label="Server">
-          <option v-for="item in servers" :key="item.id" :value="item.id">{{ item.name }}{{ item.owner === false ? ' (shared)' : '' }}</option>
-        </select>
+        <div class="pd-menu">
+          <button class="pd-menu-btn" type="button" aria-haspopup="listbox" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
+            <i class="pd-dot" :class="{ on: server?.online }" />
+            <span class="pd-menu-name">{{ server?.name || 'Select server' }}</span>
+            <PdIcon name="chevron" :size="14" class="pd-menu-chev" :class="{ flip: menuOpen }" />
+          </button>
+          <ul v-if="menuOpen" class="pd-menu-list" role="listbox" aria-label="Server">
+            <li v-for="item in servers" :key="item.id" role="option" :aria-selected="item.id === serverId" :class="{ sel: item.id === serverId }" @click="pickServer(item.id)">
+              <i class="pd-dot" :class="{ on: item.online }" /><span>{{ item.name }}</span><small v-if="item.owner === false">shared</small>
+            </li>
+          </ul>
+        </div>
         <span v-if="server" class="pd-pill" :class="{ on: server.online }">{{ server.online ? 'Online' : 'Offline' }}</span>
       </div>
     </header>
@@ -713,6 +740,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     <template v-else>
       <div class="pd-shell" :class="{ collapsed: navHidden }">
         <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
+          <div class="pd-logo" role="img" aria-label="Gladiator" :style="{ backgroundImage: 'url(/assets/gladiator/logo-banner.jpg)' }"></div>
           <button class="pd-fold" :aria-label="navHidden ? 'Show menu' : 'Hide menu'" :title="navHidden ? 'Show menu' : 'Hide menu'" @click="navHidden = !navHidden"><PdIcon name="chevron" :size="16" class="pd-fold-ico" :class="{ flip: navHidden }" /><span v-if="!navHidden">Hide menu</span></button>
           <a v-if="!navHidden" class="pd-back" href="/account/">← Account menu</a>
           <div v-if="server" class="pd-srv"><strong>{{ server.name }}</strong><span><i class="pd-dot" :class="{ on: server.online }" />{{ server.online ? 'Running' : 'Offline' }}</span></div>
@@ -726,6 +754,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <p v-if="error" class="pd-error">{{ error }}</p>
 
           <PdModules v-if="server && tab === 'Modules'" :base="base" :perms="server.perms || []" />
+          <PdBanWave v-if="server && tab === 'Ban wave'" :base="base" :perms="server.perms || []" />
           <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
 
           <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries'].includes(tab)" class="pd-stats">
@@ -802,6 +831,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
                 <div class="pd-btns">
                   <button v-if="can('players.message')" @click="messageWatched">✉️ Message</button>
                   <button v-if="can('players.kick')" class="danger" @click="kickWatched">👢 Kick</button>
+                  <button v-if="can('banwave.manage')" class="danger" @click="queueWatched">Queue ban wave</button>
                 </div>
                 <template v-if="can('inventory.view')">
                   <h3>Inventory</h3>
@@ -1049,4 +1079,52 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .collapsed .pd-tabs button { justify-content: center; padding: 10px; }
 .collapsed .pd-lbl, .collapsed .pd-srv, .collapsed .pd-adv { display: none; }
 @media (max-width: 860px) { .pd-shell.collapsed { grid-template-columns: 1fr; } .collapsed .pd-lbl { display: inline; } }
+
+/* ---- Gladiator theme: own palette, background, logo and menus ---- */
+.pd {
+  --pd-accent: #d946ef; --pd-accent-2: #8b5cf6; --pd-glow: rgb(217 70 239 / 40%);
+  --vp-c-brand-1: #e879f9; --vp-c-brand-2: #d946ef; --vp-c-brand-3: #a21caf; --vp-c-brand-soft: rgb(217 70 239 / 16%);
+  --vp-c-bg: rgb(10 4 20 / 90%); --vp-c-bg-soft: rgb(26 10 44 / 68%); --vp-c-bg-elv: #160a24;
+  --vp-c-divider: rgb(217 70 239 / 22%); --vp-c-text-1: #f7edff; --vp-c-text-2: #d0b6f0; --vp-c-text-3: #9a80bd;
+  position: relative; isolation: isolate; color: var(--vp-c-text-1); color-scheme: dark;
+}
+.pd-bg { position: fixed; inset: 0; z-index: -1; pointer-events: none; background-color: #07030d; background-repeat: no-repeat; background-position: center top; background-size: cover; }
+.pd-bg::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 0%, rgb(7 3 13 / 10%), rgb(7 3 13 / 78%) 70%), linear-gradient(180deg, rgb(7 3 13 / 30%), rgb(7 3 13 / 92%)); }
+.pd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pd-head { align-items: center; padding: 12px 18px; border: 1px solid var(--vp-c-divider); border-radius: 18px; background: linear-gradient(100deg, rgb(16 5 28 / 82%), rgb(44 12 66 / 52%)); box-shadow: 0 0 42px rgb(217 70 239 / 12%), inset 0 1px 0 rgb(255 255 255 / 6%); backdrop-filter: blur(10px); }
+.pd-hero { display: grid; gap: 2px; }
+.pd-banner { width: min(440px, 62vw); aspect-ratio: 1200 / 300; background-repeat: no-repeat; background-size: 100% auto; background-position: 50% 44.5%; -webkit-mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%); mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%); }
+.pd-eyebrow { margin: -4px 0 0 6px; color: var(--vp-c-brand-1); text-shadow: 0 0 12px var(--pd-glow); }
+.pd-menu { position: relative; }
+.pd-menu-btn { display: flex; align-items: center; gap: 10px; min-width: 190px; padding: 9px 14px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: rgb(20 8 34 / 80%); color: var(--vp-c-text-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.pd-menu-btn:hover, .pd-menu-btn[aria-expanded='true'] { border-color: var(--pd-accent); box-shadow: 0 0 18px var(--pd-glow); }
+.pd-menu-name { flex: 1; text-align: left; }
+.pd-menu-chev { transition: transform .15s; } .pd-menu-chev.flip { transform: rotate(180deg); }
+.pd-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 100%; margin: 0; padding: 6px; list-style: none; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: rgb(14 5 25 / 96%); box-shadow: 0 18px 40px rgb(0 0 0 / 55%), 0 0 24px rgb(217 70 239 / 15%); backdrop-filter: blur(12px); }
+.pd-menu-list li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.pd-menu-list li span { flex: 1; }
+.pd-menu-list li small { color: var(--vp-c-text-3); }
+.pd-menu-list li:hover { background: var(--vp-c-brand-soft); }
+.pd-menu-list li.sel { background: linear-gradient(90deg, rgb(217 70 239 / 26%), rgb(139 92 246 / 12%)); }
+.pd-tabs { border-radius: 16px; background: linear-gradient(180deg, rgb(22 8 38 / 86%), rgb(12 4 22 / 86%)); box-shadow: 0 0 36px rgb(217 70 239 / 10%); backdrop-filter: blur(10px); }
+.pd-logo { width: 100%; aspect-ratio: 1200 / 300; margin: 2px 0 6px; background-repeat: no-repeat; background-size: 100% auto; background-position: 50% 44.5%; -webkit-mask-image: radial-gradient(ellipse at center, #000 58%, transparent 100%); mask-image: radial-gradient(ellipse at center, #000 58%, transparent 100%); }
+.collapsed .pd-logo { display: none; }
+.pd-tabs button { position: relative; border-radius: 10px; transition: background .15s, color .15s; }
+.pd-tabs button:hover { background: rgb(217 70 239 / 10%); color: var(--vp-c-text-1); }
+.pd-tabs button.active { background: linear-gradient(90deg, rgb(217 70 239 / 28%), rgb(139 92 246 / 10%)); color: #fff; box-shadow: inset 0 0 0 1px rgb(217 70 239 / 35%), 0 0 18px rgb(217 70 239 / 16%); }
+.pd-tabs button.active::before { content: ''; position: absolute; left: -9px; top: 22%; bottom: 22%; width: 3px; border-radius: 3px; background: linear-gradient(180deg, #f0abfc, #a855f7); box-shadow: 0 0 10px var(--pd-accent); }
+.pd-tabs button.pd-adv { color: var(--vp-c-brand-1); }
+.pd-stats div, .pd-card { border-radius: 14px; background: var(--vp-c-bg-soft); backdrop-filter: blur(8px); box-shadow: 0 0 28px rgb(217 70 239 / 6%); }
+.pd-stats div { position: relative; overflow: hidden; }
+.pd-stats div::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, #d946ef, #8b5cf6, transparent); }
+.pd-stats strong { color: #fff; text-shadow: 0 0 14px var(--pd-glow); }
+.pd-card h2 { color: #fff; }
+.pd select, .pd input:not([type]), .pd input[type='number'], .pd input[type='text'] { border-color: var(--vp-c-divider); background: rgb(14 5 25 / 70%); }
+.pd select:focus, .pd input:focus { outline: none; border-color: var(--pd-accent); box-shadow: 0 0 0 3px rgb(217 70 239 / 22%); }
+.pd-canvas-tools button.solid, .pd-btns button:not(.danger):hover { background: linear-gradient(90deg, #c026d3, #7c3aed); color: #fff; border-color: transparent; }
+.pd-row:hover, .pd-row.active { border-color: var(--pd-accent); box-shadow: 0 0 14px rgb(217 70 239 / 18%); }
+.pd-dot.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+.pd-link { color: var(--vp-c-brand-1); }
+.pd-canvas-wrap { border-color: var(--vp-c-divider); box-shadow: 0 0 34px rgb(217 70 239 / 10%); }
+@media (max-width: 860px) { .pd-head { flex-direction: column; align-items: flex-start; } .pd-tabs button.active::before { display: none; } .pd-logo { display: none; } }
 </style>

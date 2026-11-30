@@ -20,6 +20,7 @@ const MODULE_LABELS: Record<string, string> = {
   antipacket: 'Packet limiter', antixray: 'Anti-Xray', antidupe: 'Anti-Dupe', anticheat: 'Client detection', antibanevasion: 'Ban evasion',
   antistructures: 'Structure hiding', antiexploit: 'Exploit guard', antiesp: 'Anti-ESP', freecam: 'Freecam', antiaim: 'Aim assist', antikillaura: 'Kill aura',
   antinoclip: 'NoClip', antifly: 'Fly', antiboatfly: 'Boat fly', antifastplace: 'Fast place', antiscaffold: 'Scaffold', antiautototem: 'Auto totem',
+  aimbot: 'Aimbot', autoclicker: 'Auto clicker', hitbox: 'Hitbox', fastbreak: 'Fast break', antiinventory: 'Inventory', antielytra: 'Elytra combat', badpackets: 'Bad packets',
   antireach: 'Reach', antispeed: 'Speed', ddos: 'Connection flood',
 }
 const MODULE_HELP: Record<string, string> = {
@@ -29,7 +30,7 @@ const MODULE_HELP: Record<string, string> = {
   antikillaura: 'Flags sustained, inhumanly fast attack patterns.',
   antireach: 'Flags hits from beyond the allowed distance (with ping allowance).',
 }
-const PUNISHMENTS = ['alert', 'warn', 'kick', 'temp-ban', 'ban']
+const PUNISHMENTS = ['alert', 'warn', 'kick', 'temp-ban', 'ban', 'banwave']
 const ago = (time: number) => {
   const s = Math.max(0, Math.round((Date.now() - time) / 1000))
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`
@@ -66,6 +67,10 @@ const modules = computed(() => (snapshot.value?.modules || []).filter((entry: an
 }))
 const remoteOff = computed(() => snapshot.value && snapshot.value.remoteEditing === false)
 const ores = computed(() => snapshot.value?.ores)
+const detectorFamilies = computed(() => Object.entries(snapshot.value?.detectors || {}).map(([id, list]) => {
+  const items = list as any[]
+  return { id, list: items, on: items.filter(item => item.enabled).length }
+}))
 const unusedOres = computed(() => (ores.value?.known || []).filter((name: string) => !(ores.value?.list || []).some((ore: any) => ore.name === name)))
 const chk = (event: Event) => (event.target as HTMLInputElement).checked
 const val = (event: Event) => Number((event.target as HTMLInputElement).value)
@@ -154,6 +159,19 @@ watch(() => props.base, load)
             <span>{{ setting.label }}</span>
             <input v-if="setting.type === 'bool'" type="checkbox" :checked="setting.value" :disabled="!canEdit || remoteOff" @change="setSetting(entry.id, setting.key, chk($event))" />
             <input v-else type="number" :min="setting.min" :max="setting.max" :step="setting.type === 'int' ? 1 : 0.1" :value="setting.value" :disabled="!canEdit || remoteOff" @change="numberInput(entry.id, setting, $event)" />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="pm-card" v-if="detectorFamilies.length">
+      <h2>Detectors</h2>
+      <p class="pm-muted">Each behaviour check is made of many small detectors. An alert needs several of them to agree, and you can switch off any single detector that does not suit your server.</p>
+      <div v-for="family in detectorFamilies" :key="family.id" class="pm-det">
+        <button class="pm-more" @click="open['det-' + family.id] = !open['det-' + family.id]">{{ MODULE_LABELS[family.id] || family.id }} · {{ family.on }}/{{ family.list.length }} on</button>
+        <div v-if="open['det-' + family.id]" class="pm-detlist">
+          <label v-for="item in family.list" :key="item.name" class="pm-detitem">
+            <input type="checkbox" :checked="item.enabled" :disabled="!canEdit || remoteOff" @change="send({ kind: 'detector_set', name: item.name, enabled: chk($event) })" /> {{ item.name }}
           </label>
         </div>
       </div>
@@ -248,7 +266,10 @@ watch(() => props.base, load)
 .pm-switch input { opacity: 0; width: 0; height: 0; }
 .pm-switch span { position: absolute; inset: 0; border-radius: 999px; background: #64748b; cursor: pointer; transition: background .15s; }
 .pm-switch span::after { content: ''; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: transform .15s; }
-.pm-switch input:checked + span { background: #34d399; }
+.pm-switch input:checked + span { background: var(--pd-accent, #34d399); }
+.pm-det { margin: 6px 0; }
+.pm-detlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px; margin: 8px 0 12px; }
+.pm-detitem { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vp-c-text-2); }
 .pm-switch input:checked + span::after { transform: translateX(16px); }
 .pm-switch input:disabled + span { cursor: default; opacity: .6; }
 </style>

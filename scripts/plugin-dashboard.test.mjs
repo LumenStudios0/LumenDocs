@@ -409,3 +409,48 @@ test('module snapshots sync from the plugin and edits are validated, permissione
   const reply = await sync({ players: [] })
   assert.ok(reply.commands.some(command => command.kind === 'module_set'))
 })
+
+test('ban wave snapshots sync, commands are validated and permissioned', async t => {
+  const { env, call, sqlite } = await fixture(t)
+  sqlite.prepare("INSERT INTO website_members(discord_id, username, display_name, registered_at) VALUES (?,?,?,?)").run(FRIEND, 'friendly', 'Friendly', '2026-01-01')
+  await call('/plugin-dashboard/me')
+  const created = await call('/plugin-dashboard/gladiator/servers', { method: 'POST', body: { name: 'Main' } })
+  const base = `/plugin-dashboard/gladiator/servers/${created.data.server.id}`
+  const sync = async body => (await handlePluginDashboard(new Request('https://lumenstudio.fyi/api/plugin/gladiator/sync', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + created.data.token }, body: JSON.stringify(body),
+  }), env, 'https://lumenstudio.fyi', '/plugin/gladiator/sync', { respond: (d, s) => new Response(JSON.stringify(d), { status: s }) })).json()
+  assert.equal((await call(`${base}/banwave`)).data.snapshot, null)
+  await sync({ players: [], banwave: { queue: [{ uuid: '11111111-1111-1111-1111-111111111111', name: 'Cheater', reason: 'xray', by: 'Gladiator', at: 1, source: 'auto' }], minQueue: 3, scheduleEnabled: false, intervalHours: 24, history: [] } })
+  const snap = await call(`${base}/banwave`)
+  assert.equal(snap.data.snapshot.queue[0].name, 'Cheater')
+  assert.equal(snap.data.canManage, true)
+  const act = body => call(`${base}/banwave/action`, { method: 'POST', body })
+  const uuid = '22222222-2222-2222-2222-222222222222'
+  assert.equal((await act({ kind: 'banwave_add', player: uuid, name: 'Sneaky', reason: 'killaura' })).status, 202)
+  assert.equal((await act({ kind: 'banwave_add', player: 'nope', name: 'Sneaky' })).status, 400)
+  assert.equal((await act({ kind: 'banwave_add', player: uuid, name: 'bad name!' })).status, 400)
+  assert.equal((await act({ kind: 'banwave_remove', player: uuid })).status, 202)
+  assert.equal((await act({ kind: 'banwave_run', delay: 30 })).status, 202)
+  assert.equal((await act({ kind: 'banwave_run', delay: 99999 })).status, 400)
+  assert.equal((await act({ kind: 'banwave_schedule', enabled: true, hours: 12 })).status, 202)
+  assert.equal((await act({ kind: 'banwave_schedule', enabled: true, hours: 0 })).status, 400)
+  assert.equal((await act({ kind: 'banwave_clear' })).status, 202)
+  assert.equal((await act({ kind: 'console', command: 'stop' })).status, 400)
+  // detectors can be toggled through the modules route
+  assert.equal((await call(`${base}/modules/action`, { method: 'POST', body: { kind: 'detector_set', name: 'AimbotFitts', enabled: false } })).status, 202)
+  assert.equal((await call(`${base}/modules/action`, { method: 'POST', body: { kind: 'detector_set', name: '../x', enabled: false } })).status, 400)
+  // moderators cannot see it; senior moderators can view but not manage
+  await call('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: { username: 'friendly' } })
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { role: 'preset:moderator' } })
+  assert.equal((await call(`${base}/banwave`, { token: 'friend' })).status, 403)
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { role: 'preset:senior' } })
+  const view = await call(`${base}/banwave`, { token: 'friend' })
+  assert.equal(view.status, 200)
+  assert.equal(view.data.canManage, false)
+  assert.equal((await call(`${base}/banwave/action`, { method: 'POST', token: 'friend', body: { kind: 'banwave_clear' } })).status, 403)
+  const reply = await sync({ players: [] })
+  const run = reply.commands.find(command => command.kind === 'banwave_run')
+  assert.ok(run)
+  assert.equal(run.delay, 30)
+  assert.equal(typeof run.by, 'string')
+})
