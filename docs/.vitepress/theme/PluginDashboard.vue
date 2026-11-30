@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
+import PdIcon from './PdIcon.vue'
+import PdStaff from './PdStaff.vue'
 
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
 type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
@@ -9,26 +11,34 @@ type Chunk = { cx: number; cz: number; m: string[]; h: number[]; c: number[]; d?
 type Alert = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; incidentId?: string; world?: string; x?: number | null; y?: number | null; z?: number | null }
 type IncidentRow = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; hasAi: boolean }
 type Incident = IncidentRow & { world: string; frames: number[][]; events: any[][]; ai: string | null }
-type Trusted = { id: string; name: string; perms: string[] }
+type Trusted = { id: string; name: string; perms: string[]; role?: string; expiresAt?: number | null; lastSeen?: number | null }
 type Action = { id: string; kind: string; payload: any; status: string; result: string; actor: string; at: number }
 
 const TAB_DEFS = [
-  { name: 'Live map', icon: '🗺️', perm: 'map.view' },
-  { name: 'Follow cam', icon: '🎥', perm: 'follow.view' },
-  { name: 'Players', icon: '👥', perm: 'follow.view' },
-  { name: 'Incidents', icon: '🎞️', perm: 'incidents.view' },
-  { name: 'Alerts', icon: '🚨', perm: 'alerts.view' },
-  { name: 'Console', icon: '💻', perm: 'actions' },
-  { name: 'Trusted users', icon: '🛡️', perm: 'trusted.manage' },
-  { name: 'Servers', icon: '🖥️', perm: 'servers.manage' },
+  { name: 'Overview', icon: 'grid', perm: 'any', group: 'main' },
+  { name: 'Live map', icon: 'map', perm: 'map.view', group: 'main' },
+  { name: 'Follow cam', icon: 'camera', perm: 'follow.view', group: 'main' },
+  { name: 'Players', icon: 'users', perm: 'follow.view', group: 'main' },
+  { name: 'Profiles', icon: 'profile', perm: 'profiles.view', group: 'main' },
+  { name: 'Incidents', icon: 'film', perm: 'incidents.view', group: 'main' },
+  { name: 'Alerts', icon: 'alert', perm: 'alerts.view', group: 'main' },
+  { name: 'Console', icon: 'terminal', perm: 'actions', group: 'main' },
+  { name: 'Analytics', icon: 'heat', perm: 'analytics.view', group: 'advanced' },
+  { name: 'AI summaries', icon: 'spark', perm: 'ai.use', group: 'advanced' },
+  { name: 'Roles', icon: 'key', perm: 'servers.manage', group: 'advanced' },
+  { name: 'Trusted users', icon: 'shield', perm: 'trusted.manage', group: 'advanced' },
+  { name: 'Servers', icon: 'server', perm: 'servers.manage', group: 'advanced' },
 ] as const
+const STAFF_VIEW: Record<string, string> = { Overview: 'overview', Profiles: 'profiles', Analytics: 'analytics', 'AI summaries': 'summaries', Roles: 'roles' }
+const advancedOpen = ref(true)
 const PERM_LABELS: Record<string, string> = {
   'map.view': 'View live map', 'follow.view': 'Follow players (3D)', 'alerts.view': 'View alerts', 'incidents.view': 'View incident replays',
   'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
-  'players.message': 'Message players', 'command.run': 'Run console commands',
+  'players.message': 'Message players', 'command.run': 'Run console commands', 'profiles.view': 'Player profiles', 'notes.manage': 'Case notes & watchlist',
+  'analytics.view': 'Heatmap, trends & health', 'players.mute': 'Mute players', 'players.ban': 'Ban players', 'players.spectate': 'Teleport spectate',
 }
 
-const tab = ref<string>('Live map')
+const tab = ref<string>('Overview')
 const loading = ref(true)
 const error = ref('')
 const plugins = ref<Plugin[]>([])
@@ -57,7 +67,7 @@ const actionNotice = ref('')
 const gladiator = computed(() => plugins.value.find(plugin => plugin.id === 'gladiator'))
 const server = computed(() => servers.value.find(item => item.id === serverId.value))
 const can = (perm: string) => !!server.value?.perms?.includes(perm)
-const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'actions'
+const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'any' ? true : def.perm === 'actions'
   ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
 const watched = computed(() => players.value.find(player => player.u === watchId.value))
 const worlds = computed(() => [...new Set(players.value.map(player => player.w))])
@@ -128,7 +138,23 @@ async function loadActions() {
   if (!serverId.value) return
   try { actions.value = (await accountRequest<{ commands: Action[] }>(`${base.value}/commands`)).commands } catch { /* no permission */ }
 }
+const roles = ref<{ presets: any[]; custom: any[] }>({ presets: [], custom: [] })
+async function setRole(user: Trusted, role: string) {
+  try {
+    const data = await accountRequest<{ perms: string[] }>(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ role }) })
+    user.role = role
+    user.perms = data.perms
+  } catch (reason: any) { trustNotice.value = reason?.message || 'Could not set the role.' }
+}
+async function setExpiry(user: Trusted, value: string) {
+  if (!value) return
+  try {
+    const data = await accountRequest<{ expiresAt: number | null }>(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ expiresInDays: value === 'never' ? null : Number(value) }) })
+    user.expiresAt = data.expiresAt
+  } catch (reason: any) { trustNotice.value = reason?.message || 'Could not set the expiry.' }
+}
 async function loadTrusted() {
+  try { roles.value = await accountRequest('/plugin-dashboard/gladiator/roles') } catch { /* optional */ }
   const data = await accountRequest<{ permissions: string[]; trusted: Trusted[] }>('/plugin-dashboard/gladiator/trusted')
   allPerms.value = data.permissions
   trusted.value = data.trusted
@@ -643,7 +669,7 @@ onMounted(async () => {
   await loadAll()
   if (serverId.value) { poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}); loadActions() }
   pollTimer = window.setInterval(() => {
-    if (tab.value === 'Servers' || tab.value === 'Trusted users') return
+    if (['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Analytics', 'AI summaries'].includes(tab.value)) return
     poll()
     if (tab.value === 'Live map' && Date.now() % 10000 < 1600) loadAlerts().catch(() => {})
     if (tab.value === 'Console' || tab.value === 'Players') loadActions()
@@ -679,12 +705,19 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     <template v-else>
       <div class="pd-shell">
         <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
-          <button v-for="def in tabs" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><span class="pd-ico" aria-hidden="true">{{ def.icon }}</span>{{ def.name }}</button>
+          <div v-if="server" class="pd-srv"><strong>{{ server.name }}</strong><span><i class="pd-dot" :class="{ on: server.online }" />{{ server.online ? 'Running' : 'Offline' }}</span></div>
+          <button v-for="def in tabs.filter(item => item.group === 'main')" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><PdIcon :name="def.icon" />{{ def.name }}</button>
+          <button v-if="tabs.some(item => item.group === 'advanced')" class="pd-adv" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">ADVANCED<PdIcon name="chevron" :size="14" :class="{ flip: !advancedOpen }" /></button>
+          <template v-if="advancedOpen">
+            <button v-for="def in tabs.filter(item => item.group === 'advanced')" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><PdIcon :name="def.icon" />{{ def.name }}</button>
+          </template>
         </nav>
         <div class="pd-main">
           <p v-if="error" class="pd-error">{{ error }}</p>
 
-          <div v-if="server && !['Servers', 'Trusted users'].includes(tab)" class="pd-stats">
+          <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
+
+          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Analytics', 'AI summaries'].includes(tab)" class="pd-stats">
             <div><span>Players</span><strong>{{ server.players ?? 0 }}</strong></div>
             <div><span>TPS</span><strong>{{ server.tps ?? '–' }}</strong></div>
             <div><span>Plugin</span><strong>{{ server.pluginVersion || '–' }}</strong></div>
@@ -710,8 +743,8 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
                 <span>{{ focusPlayer.item }} · {{ focusPlayer.hp }} HP · {{ focusPlayer.ping }} ms · risk {{ focusPlayer.risk }}</span>
                 <span>{{ Math.round(focusPlayer.x) }}, {{ Math.round(focusPlayer.y) }}, {{ Math.round(focusPlayer.z) }}</span>
                 <div>
-                  <button v-if="can('follow.view')" @click="tab = 'Follow cam'">🎥 Third person</button>
-                  <button v-if="can('inventory.view')" @click="tab = 'Players'">🎒 Inventory</button>
+                  <button v-if="can('follow.view')" @click="tab = 'Follow cam'"><PdIcon name="camera" :size="14" /> Third person</button>
+                  <button v-if="can('inventory.view')" @click="tab = 'Players'"><PdIcon name="users" :size="14" /> Inventory</button>
                   <button @click="focusId = ''">Close</button>
                 </div>
               </div>
@@ -863,11 +896,24 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
             <p class="pd-muted">Give people with a Lumen account access to your dashboards. They only get the permissions you tick, and lose access if your license lapses.</p>
             <form class="pd-form" @submit.prevent="addTrusted">
               <input v-model="trustName" placeholder="Discord username" maxlength="40" required>
-              <button>➕ Add trusted user</button>
+              <button>Add trusted user</button>
             </form>
             <p v-if="trustNotice" class="pd-error">{{ trustNotice }}</p>
             <div v-for="user in trusted" :key="user.id" class="pd-trusted">
-              <div class="pd-trusted-head"><strong>{{ user.name }}</strong><button class="pd-link danger" @click="removeTrusted(user)">Remove</button></div>
+              <div class="pd-trusted-head">
+                <strong>{{ user.name }}</strong>
+                <select :value="user.role || ''" aria-label="Role" @change="setRole(user, ($event.target as HTMLSelectElement).value)">
+                  <option value="">Custom permissions</option>
+                  <optgroup label="Presets"><option v-for="role in roles.presets" :key="role.id" :value="role.id">{{ role.name }}</option></optgroup>
+                  <optgroup v-if="roles.custom.length" label="Your roles"><option v-for="role in roles.custom" :key="role.id" :value="role.id">{{ role.name }}</option></optgroup>
+                </select>
+                <select aria-label="Access expires" @change="setExpiry(user, ($event.target as HTMLSelectElement).value)">
+                  <option value="">{{ user.expiresAt ? 'Expires ' + new Date(user.expiresAt).toLocaleDateString() : 'Never expires' }}</option>
+                  <option value="never">Never expires</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option>
+                </select>
+                <button class="pd-link danger" @click="removeTrusted(user)">Remove</button>
+              </div>
+              <small class="pd-muted">Auto-removed after 30 days without opening the dashboard or if your license lapses. Last seen {{ ago(user.lastSeen) }}.</small>
               <label v-for="perm in allPerms" :key="perm" class="pd-perm">
                 <input type="checkbox" :checked="user.perms.includes(perm)" @change="togglePerm(user, perm)">
                 {{ PERM_LABELS[perm] || perm }}
@@ -888,7 +934,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
               <button class="pd-link danger" @click="remove(item.id)">Disconnect</button>
             </div>
             <div class="pd-form">
-              <button :disabled="busy" @click="createServer()">➕ Add another server</button>
+              <button :disabled="busy" @click="createServer()">Add another server</button>
             </div>
             <div v-if="newToken" class="pd-token">
               <p>Copy this token now — it is shown once. Add it to Gladiator's <code>config.yml</code>:</p>
@@ -965,7 +1011,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-error { color: var(--vp-c-danger-1); font-size: 13px; }
 .pd-locked { text-align: center; padding: 40px 20px; }
 .pd-trusted { margin-top: 14px; padding: 12px; border: 1px solid var(--vp-c-divider); border-radius: 10px; }
-.pd-trusted-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.pd-trusted-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; } .pd-trusted-head strong { margin-right: auto; }
 .pd-perm { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; }
 .pd-perm em { padding: 0 6px; border-radius: 6px; background: rgb(248 113 113 / 18%); color: #f87171; font-size: 10px; font-style: normal; text-transform: uppercase; }
 .pd-inv { display: grid; gap: 4px; max-width: 420px; margin: 8px 0; }
@@ -976,4 +1022,11 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-slot.full { cursor: pointer; border-color: rgb(255 255 255 / 25%); }
 .pd-slot small { position: absolute; right: 3px; bottom: 1px; font-size: 9px; }
 @media (max-width: 860px) { .pd-shell { grid-template-columns: 1fr; } .pd-tabs { flex-direction: row; position: static; overflow-x: auto; } .pd-split { grid-template-columns: 1fr; } .pd-canvas { height: 400px; } .pd-list { max-height: 240px; } }
+.pd-srv { display: grid; gap: 4px; padding: 6px 12px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--vp-c-divider); }
+.pd-srv span { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vp-c-text-2); }
+.pd-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+.pd-dot.on { background: #34d399; box-shadow: 0 0 8px #34d399; }
+.pd-tabs button { gap: 10px; }
+.pd-tabs button.pd-adv { justify-content: space-between; margin-top: 8px; padding: 8px 12px; font-size: 11px; letter-spacing: .08em; color: var(--vp-c-text-3); }
+.pd-adv .flip { transform: rotate(-90deg); }
 </style>

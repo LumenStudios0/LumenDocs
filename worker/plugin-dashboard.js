@@ -8,6 +8,10 @@
 // Plugins authenticate with a per-server token created on the website, never with the license key.
 import { hasPermission, resolveAccess } from './access-control.js'
 import { activeOwnership, activeRegistry, delegatedProducts } from './loyalty.js'
+import {
+  PERMISSIONS, STAFF_PERMISSIONS as EXTRA_STAFF_PERMISSIONS, EXTRA_COMMAND_PERMS, ownerRoutes, serverExtraRoutes, overviewFor,
+  syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, cleanupExtra,
+} from './plugin-dashboard-extra.js'
 
 export const DASHBOARD_PLUGINS = [
   { id: 'gladiator', name: 'Gladiator', ready: true, blurb: 'Live anti-cheat monitoring, map, follow cam and incident replays.' },
@@ -26,11 +30,8 @@ const AI_DAILY_LIMIT = 15
 const AI_STAFF_LIMIT = 100
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000
 
-export const DASHBOARD_PERMISSIONS = [
-  'map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use',
-  'inventory.view', 'inventory.edit', 'players.kick', 'players.message', 'command.run',
-]
-const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use']
+export const DASHBOARD_PERMISSIONS = PERMISSIONS
+const STAFF_PERMISSIONS = EXTRA_STAFF_PERMISSIONS
 const ALL_OWNER = [...DASHBOARD_PERMISSIONS, 'servers.manage', 'trusted.manage']
 const MAX_TRUSTED = 25
 const MAX_CHUNKS_PER_SERVER = 4000
@@ -97,12 +98,13 @@ async function authenticate(request, env, deps) {
   }
   const trusted = new Map()
   try {
-    const rows = (await env.COMMUNITY_DB.prepare('SELECT owner_id, perms FROM pd_trusted WHERE member_id = ?').bind(user.id).all()).results || []
+    const now = Date.now()
+    const rows = (await env.COMMUNITY_DB.prepare('SELECT owner_id, perms, role_id FROM pd_trusted WHERE member_id = ? AND (expires_at IS NULL OR expires_at > ?)').bind(user.id, now).all()).results || []
     for (const row of rows) {
-      let list = []
-      try { list = JSON.parse(row.perms) } catch { list = [] }
+      const list = await permsForTrusted(env, row.owner_id, row.role_id || '', row.perms)
       trusted.set(row.owner_id, new Set(list.filter(item => DASHBOARD_PERMISSIONS.includes(item))))
     }
+    if (rows.length) await env.COMMUNITY_DB.prepare('UPDATE pd_trusted SET last_seen_at = ? WHERE member_id = ? AND last_seen_at < ?').bind(now, user.id, now - 3600000).run()
   } catch (error) {
     console.error('Trusted lookup failed:', error instanceof Error ? error.name : 'Unknown error')
   }
@@ -294,6 +296,7 @@ export async function pluginSync(request, env, origin, deps) {
       `UPDATE pd_commands SET status = ?, result = ?, done_at = ? WHERE id = ? AND server_id = ?`,
     ).bind(result.ok ? 'done' : 'failed', str(result.msg, 200), now, result.id, server.id))
   }
+  statements.push(...syncStatements(env, server, now, players, info, info.tps == null ? null : round(num(info.tps, 0, 40), 2)))
   await env.COMMUNITY_DB.batch(statements)
   const pending = (await env.COMMUNITY_DB.prepare(
     `SELECT id, kind, payload FROM pd_commands WHERE server_id = ? AND status = 'pending' AND created_at > ? ORDER BY created_at LIMIT 10`,
@@ -397,6 +400,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
 
   if (parts.length === 0 || (parts.length === 1 && parts[0] === 'me')) {
     if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
+    if (auth.plugins.has('gladiator')) await ensureOwnerKey(env, auth.user.id)
     return send({
       plugins: DASHBOARD_PLUGINS.map(plugin => ({ ...plugin, owned: plugin.ready && (auth.staff || auth.plugins.has(plugin.id) || auth.trusted.size > 0) })),
     })
@@ -406,12 +410,24 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   if (!PLUGIN_IDS.has(pluginId) || pluginId !== 'gladiator') return send({ error: 'This dashboard is not available yet.' }, 404)
   if (!auth.staff && !auth.plugins.has(pluginId) && auth.trusted.size === 0) return send({ error: 'You need an active Gladiator license to open this dashboard.' }, 403)
 
+  const owner = await ownerRoutes(request, env, auth, parts, send)
+  if (owner) return owner
+  if (parts[1] === 'overview') {
+    const owners = [auth.user.id, ...auth.trusted.keys()]
+    const found = (await env.COMMUNITY_DB.prepare(
+      `SELECT id FROM pd_servers WHERE owner_id IN (${owners.map(() => '?').join(',')}) AND plugin_id = ? AND revoked = 0 ORDER BY created_at`,
+    ).bind(...owners, pluginId).all()).results || []
+    const views = []
+    for (const item of found) { const server = await loadServer(env, auth, pluginId, item.id); if (server) views.push(serverView(server)) }
+    return send({ servers: await overviewFor(env, views) })
+  }
   if (parts[1] === 'trusted') return handleTrusted(request, env, auth, parts, send)
   if (parts[1] !== 'servers') return send({ error: 'Not found' }, 404)
 
   // /gladiator/servers
   if (parts.length === 2) {
     if (request.method === 'GET') {
+      if (auth.plugins.has(pluginId)) await ensureOwnerKey(env, auth.user.id)
       const owners = [auth.user.id, ...auth.trusted.keys()]
       const rows = (await env.COMMUNITY_DB.prepare(
         `SELECT id FROM pd_servers WHERE owner_id IN (${owners.map(() => '?').join(',')}) AND plugin_id = ? AND revoked = 0 ORDER BY created_at`,
@@ -478,7 +494,8 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     const terrains = JSON.parse(row.terrain_json || '{}')
     const terrain = UUID.test(watch) ? terrains[watch] ?? null : null
     const inventory = UUID.test(watch) && row.perms.has('inventory.view') ? JSON.parse(row.inv_json || '{}')[watch] ?? null : null
-    return send({ server: serverView(row), players, terrain, inventory, serverTime: now })
+    const watchlist = Object.fromEntries(((await env.COMMUNITY_DB.prepare('SELECT player_uuid, reason FROM pd_watchlist WHERE server_id = ?').bind(row.id).all()).results || []).map(item => [item.player_uuid, item.reason]))
+    return send({ server: serverView(row), players, terrain, inventory, watchlist, serverTime: now })
   }
 
   if (action === 'alerts') {
@@ -553,7 +570,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
 
   if (action === 'commands') {
     if (request.method === 'GET') {
-      if (!['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(perm => row.perms.has(perm))) return send({ error: 'You do not have permission to view the action log.' }, 403)
+      if (!['command.run', 'inventory.edit', 'players.kick', 'players.message', 'players.ban', 'players.mute', 'players.spectate'].some(perm => row.perms.has(perm))) return send({ error: 'You do not have permission to view the action log.' }, 403)
       const rows = (await env.COMMUNITY_DB.prepare(
         'SELECT id, kind, payload, status, result, actor_name, created_at FROM pd_commands WHERE server_id = ? ORDER BY created_at DESC LIMIT 40',
       ).bind(row.id).all()).results || []
@@ -562,9 +579,10 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
     const body = await readJson(request, 2000)
     if (body.error) return send({ error: body.error }, body.status)
-    const command = parseCommand(body.value)
+    const command = Object.hasOwn(EXTRA_COMMAND_PERMS, body.value?.kind) ? await buildExtraCommand(env, row, auth, body.value) : parseCommand(body.value)
     if (command.error) return send({ error: command.error }, 400)
-    if (!row.perms.has(COMMAND_KINDS[command.kind])) return send({ error: `You need the ${COMMAND_KINDS[command.kind]} permission.` }, 403)
+    const requiredPerm = COMMAND_KINDS[command.kind] || EXTRA_COMMAND_PERMS[command.kind]
+    if (!row.perms.has(requiredPerm)) return send({ error: `You need the ${requiredPerm} permission.` }, 403)
     const recent = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_commands WHERE server_id = ? AND actor_id = ? AND created_at > ?').bind(row.id, auth.user.id, Date.now() - 60000).first()
     if (recent.n >= 30) return send({ error: 'Too many actions. Wait a minute.' }, 429)
     const id = crypto.randomUUID()
@@ -573,6 +591,9 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     ).bind(id, row.id, command.kind, JSON.stringify(command.payload), auth.user.id, str(auth.user.username || auth.user.name || auth.user.id, 40), Date.now()).run()
     return send({ id, queued: true }, 202)
   }
+
+  const extra = await serverExtraRoutes({ request, env, auth, row, parts, send })
+  if (extra) return extra
 
   return send({ error: 'Not found' }, 404)
 }
@@ -602,8 +623,15 @@ async function handleTrusted(request, env, auth, parts, send) {
   const memberId = parts[2]
   if (!memberId) {
     if (request.method === 'GET') {
-      const rows = (await env.COMMUNITY_DB.prepare('SELECT member_id, member_name, perms, created_at FROM pd_trusted WHERE owner_id = ? ORDER BY created_at').bind(auth.user.id).all()).results || []
-      return send({ permissions: DASHBOARD_PERMISSIONS, trusted: rows.map(item => ({ id: item.member_id, name: item.member_name, perms: JSON.parse(item.perms), at: item.created_at })) })
+      const rows = (await env.COMMUNITY_DB.prepare('SELECT member_id, member_name, perms, role_id, expires_at, last_seen_at, created_at FROM pd_trusted WHERE owner_id = ? ORDER BY created_at').bind(auth.user.id).all()).results || []
+      const trusted = []
+      for (const item of rows) {
+        trusted.push({
+          id: item.member_id, name: item.member_name, role: item.role_id, expiresAt: item.expires_at, lastSeen: item.last_seen_at || null, at: item.created_at,
+          perms: await permsForTrusted(env, auth.user.id, item.role_id, item.perms),
+        })
+      }
+      return send({ permissions: DASHBOARD_PERMISSIONS, trusted })
     }
     if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
     const body = await readJson(request, 1000)
@@ -631,22 +659,38 @@ async function handleTrusted(request, env, auth, parts, send) {
   if (request.method === 'PUT') {
     const body = await readJson(request, 1000)
     if (body.error) return send({ error: body.error }, body.status)
-    const perms = Array.isArray(body.value?.perms) ? [...new Set(body.value.perms.filter(item => DASHBOARD_PERMISSIONS.includes(item)))] : null
-    if (!perms) return send({ error: 'perms must be a list.' }, 400)
-    const result = await env.COMMUNITY_DB.prepare('UPDATE pd_trusted SET perms = ? WHERE owner_id = ? AND member_id = ?').bind(JSON.stringify(perms), auth.user.id, memberId).run()
-    if (!result.meta?.changes) return send({ error: 'That user is not trusted.' }, 404)
-    return send({ ok: true, perms })
+    const existing = await env.COMMUNITY_DB.prepare('SELECT perms, role_id FROM pd_trusted WHERE owner_id = ? AND member_id = ?').bind(auth.user.id, memberId).first()
+    if (!existing) return send({ error: 'That user is not trusted.' }, 404)
+    let role = existing.role_id
+    let perms = null
+    if (typeof body.value?.role === 'string') {
+      role = body.value.role
+      if (role && !(await roleExists(env, auth.user.id, role))) return send({ error: 'Unknown role.' }, 400)
+    }
+    if (Array.isArray(body.value?.perms)) {
+      perms = [...new Set(body.value.perms.filter(item => DASHBOARD_PERMISSIONS.includes(item)))]
+      if (typeof body.value?.role !== 'string') role = ''
+    }
+    if (!perms && !role && typeof body.value?.expiresInDays === 'undefined') return send({ error: 'Nothing to update.' }, 400)
+    const days = body.value?.expiresInDays
+    const expiresAt = days === null ? null : typeof days === 'number' ? Date.now() + Math.min(365, Math.max(1, Math.trunc(days))) * 86400000 : undefined
+    await env.COMMUNITY_DB.prepare(
+      `UPDATE pd_trusted SET role_id = ?, perms = COALESCE(?, perms)${expiresAt === undefined ? '' : ', expires_at = ?'} WHERE owner_id = ? AND member_id = ?`,
+    ).bind(...[role, perms ? JSON.stringify(perms) : null, ...(expiresAt === undefined ? [] : [expiresAt]), auth.user.id, memberId]).run()
+    return send({ ok: true, perms: await permsForTrusted(env, auth.user.id, role, perms ? JSON.stringify(perms) : existing.perms), role, expiresAt: expiresAt ?? null })
   }
   return send({ error: 'Method not allowed' }, 405)
 }
 
 export async function handlePluginDashboard(request, env, origin, path, deps) {
   if (path.startsWith('/plugin/gladiator/sync')) return pluginSync(request, env, origin, deps)
+  if (path.startsWith('/plugin/gladiator/link')) return linkRoute(request, env, origin, deps, ownedPluginIds)
   return pluginDashboard(request, env, origin, path, deps)
 }
 
 export async function cleanupPluginDashboard(env) {
   if (!env.COMMUNITY_DB) return
+  await cleanupExtra(env, ownedPluginIds).catch(error => console.error('Dashboard extra cleanup failed:', error instanceof Error ? error.name : 'Unknown error'))
   const cutoff = Date.now() - RETENTION_MS
   await env.COMMUNITY_DB.batch([
     env.COMMUNITY_DB.prepare('DELETE FROM pd_alerts WHERE created_at < ?').bind(cutoff),
