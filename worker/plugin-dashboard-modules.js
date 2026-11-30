@@ -4,8 +4,9 @@
 const MODULE_IDS = [
   'antipacket', 'antixray', 'antidupe', 'anticheat', 'antibanevasion', 'antistructures', 'antiexploit', 'antiesp', 'freecam',
   'antiaim', 'antikillaura', 'antinoclip', 'antifly', 'antiboatfly', 'antifastplace', 'antiscaffold', 'antiautototem', 'antireach', 'antispeed', 'ddos',
+  'aimbot', 'autoclicker', 'hitbox', 'fastbreak', 'antiinventory', 'antielytra', 'badpackets',
 ]
-const PUNISHMENTS = ['alert', 'warn', 'kick', 'temp-ban', 'ban']
+const PUNISHMENTS = ['alert', 'warn', 'kick', 'temp-ban', 'ban', 'banwave']
 const ORE_OPTIONS = ['enabled', 'window-seconds', 'threshold-weight', 'cooldown-seconds']
 const SETTING_KEY = /^[a-z0-9][a-z0-9.-]{1,59}$/
 const ORE_NAME = /^[a-z][a-z0-9_]{2,39}$/
@@ -57,6 +58,11 @@ export function parseModuleCommand(value) {
     if (key === 'enabled') return typeof value.value === 'boolean' ? { kind, payload: { key, value: value.value } } : { error: 'Expected true or false.' }
     if (!Number.isInteger(value.value) || value.value < 0 || value.value > 100000) return { error: 'Enter a whole number.' }
     return { kind, payload: { key, value: value.value } }
+  }
+  if (kind === 'detector_set') {
+    const name = str(value.name, 60)
+    if (!/^[A-Za-z][A-Za-z0-9]{3,59}$/.test(name) || typeof value.enabled !== 'boolean') return { error: 'Unknown detector.' }
+    return { kind, payload: { name, enabled: value.enabled } }
   }
   if (kind === 'decoy_ores') {
     const names = Array.isArray(value.names) ? [...new Set(value.names.map(item => str(item, 40).toLowerCase()))] : []

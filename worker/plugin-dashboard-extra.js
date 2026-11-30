@@ -2,13 +2,13 @@
 // multi-server overview, link-by-license-key and trusted-user auto-revoke. Kept separate from plugin-dashboard.js.
 export const PERMISSIONS = [
   'map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage',
-  'inventory.view', 'inventory.edit', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view', 'modules.edit', 'command.run',
+  'inventory.view', 'inventory.edit', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view', 'modules.edit', 'banwave.view', 'banwave.manage', 'command.run',
 ]
 export const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'analytics.view', 'reports.view']
 export const PRESET_ROLES = [
   { id: 'preset:viewer', name: 'Viewer', perms: ['map.view', 'alerts.view'] },
   { id: 'preset:moderator', name: 'Moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'players.kick', 'players.message', 'players.mute'] },
-  { id: 'preset:senior', name: 'Senior moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'inventory.view', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view'] },
+  { id: 'preset:senior', name: 'Senior moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'inventory.view', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view', 'banwave.view'] },
   { id: 'preset:admin', name: 'Admin', perms: PERMISSIONS.filter(perm => perm !== 'command.run') },
 ]
 export const EXTRA_COMMAND_PERMS = {

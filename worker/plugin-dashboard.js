@@ -10,6 +10,7 @@ import { hasPermission, resolveAccess } from './access-control.js'
 import { activeOwnership, activeRegistry, delegatedProducts } from './loyalty.js'
 import { reportStatements, reportStatusFeed, reportRoutes } from './plugin-dashboard-reports.js'
 import { moduleStatements, moduleRoutes } from './plugin-dashboard-modules.js'
+import { banwaveStatements, banwaveRoutes } from './plugin-dashboard-banwave.js'
 import {
   PERMISSIONS, STAFF_PERMISSIONS as EXTRA_STAFF_PERMISSIONS, EXTRA_COMMAND_PERMS, ownerRoutes, serverExtraRoutes, overviewFor,
   syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, cleanupExtra,
@@ -300,6 +301,7 @@ export async function pluginSync(request, env, origin, deps) {
   }
   statements.push(...reportStatements(env, server, now, data.reports, data.reportUpdates))
   statements.push(...moduleStatements(env, server, now, data.modules))
+  statements.push(...banwaveStatements(env, server, now, data.banwave))
   statements.push(...syncStatements(env, server, now, players, info, info.tps == null ? null : round(num(info.tps, 0, 40), 2)))
   await env.COMMUNITY_DB.batch(statements)
   const pending = (await env.COMMUNITY_DB.prepare(
@@ -601,6 +603,8 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   if (reportsRoute) return reportsRoute
   const modulesRoute = await moduleRoutes({ request, env, auth, row, parts, send, readJson })
   if (modulesRoute) return modulesRoute
+  const banwaveRoute = await banwaveRoutes({ request, env, auth, row, parts, send, readJson })
+  if (banwaveRoute) return banwaveRoute
   const extra = await serverExtraRoutes({ request, env, auth, row, parts, send })
   if (extra) return extra
 

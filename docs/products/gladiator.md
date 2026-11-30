@@ -82,6 +82,22 @@ The **Modules** tab (advanced section) lists every Gladiator module. Staff with 
 
 The same tab edits the **xray ore list**: which ores raise mining alerts, their weights, the time window, threshold and cooldown, plus which ores are used as decoys in the Overworld and Nether.
 
+## Behaviour check suite
+
+Gladiator ships over 140 small detectors grouped into families: Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets. A single detector never punishes anyone. An alert needs several detectors to agree across repeated checks (`confirmations` and `min-weight` in `anticheat.yml`), and checks are skipped for Bedrock players, creative and spectator mode, exempt players, low server TPS and high ping. Any individual detector can be switched off from the **Modules** tab under *Detectors*. These are statistical checks, not a guarantee: tune the responses on your own server and start with alerts only.
+
+## Blocked mods
+
+`blocked-mods` in `anticheat.yml` blocks over 200 client mods that give an unfair advantage (hacked clients, xray, auto-clickers, freecam, and similar), sorted into categories. The default response is **kick**, and you can change it globally or per category. Gladiator can only see the client brand and the plugin channels a client registers, so a client that hides both will not be caught.
+
+## Ban wave
+
+Instead of banning cheaters the moment they are caught, set a response to `banwave` to queue them. The queue is banned together, so cheat developers cannot tell which action got them caught. Manage it in game with `/gladiator banwave list|add|remove|run [seconds] [force]|cancel|clear|schedule <hours|off>|history`, or from the **Ban wave** tab on the website (permissions `banwave.view` and `banwave.manage`; the website needs `dashboard.remote-actions.enabled: true` and `dashboard.remote-actions.punishments: true`). You can also queue a player from the Players tab, run a wave with a countdown, and schedule automatic waves.
+
+## Gladiator dashboard theme
+
+The dashboard has its own look: a Gladiator logo header, lightning background, magenta and violet colours, and a custom server menu.
+
 ## Anti-Xray, decoys and line of sight
 
 Anti-Xray works in layers. Ores that are buried in rock (no air next to them) are never sent to the player, so an xray client has nothing to show. Ores that are exposed to a cave are revealed only when the player has a clear line of sight to them, within `modules.antixray.reveal-distance` blocks.
