@@ -4594,3 +4594,12 @@ html.lumen-staff-mode .ticket-message-staff {
 .assistant-staff-response .rich-content h5 { font-size: 14px; }
 .assistant-staff-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .assistant-staff-links a { padding: 6px 9px; border: 1px solid #59303b; border-radius: 7px; color: #ff8896; font-size: 12px; }
+
+/* AI assistant answers */
+.assistant-ai-response .assistant-staff-links a { border-color: var(--vp-c-divider); color: var(--vp-c-brand-1); }
+.assistant-ai-response .assistant-staff-links a:hover { border-color: var(--vp-c-brand-1); }
+.assistant-vote { display: flex; gap: 6px; margin-top: 4px; }
+.assistant-vote button { padding: 2px 9px; border: 1px solid var(--vp-c-divider); border-radius: 7px; background: transparent; cursor: pointer; opacity: .7; }
+.assistant-vote button:hover:not(:disabled) { opacity: 1; border-color: var(--vp-c-brand-1); }
+.assistant-vote button.on { opacity: 1; border-color: var(--vp-c-brand-1); }
+.assistant-vote button:disabled:not(.on) { opacity: .3; cursor: default; }

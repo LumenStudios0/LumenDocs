@@ -56,3 +56,21 @@ By default, `enforcement.mode: scored` alerts on signals and requires detections
 - **A player was flagged unexpectedly:** begin with staff alerts and tune the threshold. A flag by itself isn’t proof of cheating.
 - **Discord alerts aren’t arriving:** run `/gladiator test discord` and check that the webhook is enabled. Keep its URL private.
 - **Paper Anti-Xray changes haven’t appeared:** Gladiator doesn’t control that setting; Paper/Purpur require a restart for their native configuration.
+
+
+## Web dashboard (lumenstudio.fyi)
+
+The online dashboard shows your server's live map, 3D follow cam, incident replays, player profiles, case notes, watchlist, heatmap, trends, server health, reports and AI summaries. It is opt-in and outbound-only: Gladiator makes HTTPS requests to lumenstudio.fyi and opens no ports.
+
+1. Own a Gladiator license and sign in on lumenstudio.fyi with the same Discord account.
+2. Open **Account → Plugin dashboards → Gladiator** once. This links your license key to your dashboard.
+3. In `plugins/Gladiator/config.yml` set `dashboard.enabled: true` and restart. With `dashboard.link-by-license: true` (the default) the plugin links itself using your `license-key`; you do not paste a token. You can still paste a token in `dashboard.token`.
+4. Remote actions are off until you enable them under `dashboard.remote-actions`: `enabled`, `kick-and-message`, `inventory`, `console-commands`, `punishments` (ban/mute) and `spectate`. Dangerous console commands stay blocked through `blocked-commands`.
+
+### Trusted users and roles
+
+Owners can add trusted users by Discord username (they need a Lumen account) and give them a role or individual permissions. Presets: Viewer, Moderator, Senior moderator and Admin; owners can also create custom roles. Access can expire, and it is removed automatically after 30 days of inactivity or if the owner's license lapses.
+
+### Player reports
+
+Players file reports with `/report <player> <reason>` (permission `gladiator.report`, on by default). Reports are rate limited (`reports.cooldown-seconds`, `reports.max-per-hour`). Staff with `gladiator.reports.receive` get a chat alert, `/gladiator reports` or the Player Reports button in the dashboard opens the in-game list (`gladiator.reports.view`), where `gladiator.reports.manage` lets them investigate, resolve or dismiss, and `gladiator.reports.teleport` lets them teleport to the player. The same reports appear in the web dashboard's Reports tab and stay in sync.

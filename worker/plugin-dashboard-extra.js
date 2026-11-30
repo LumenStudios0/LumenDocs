@@ -1,14 +1,14 @@
 // Gladiator dashboard extras: roles, player profiles, notes/watchlist, health/trends/heatmap, AI summaries,
 // multi-server overview, link-by-license-key and trusted-user auto-revoke. Kept separate from plugin-dashboard.js.
 export const PERMISSIONS = [
-  'map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view',
+  'map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage',
   'inventory.view', 'inventory.edit', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'command.run',
 ]
-export const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'analytics.view']
+export const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'analytics.view', 'reports.view']
 export const PRESET_ROLES = [
   { id: 'preset:viewer', name: 'Viewer', perms: ['map.view', 'alerts.view'] },
-  { id: 'preset:moderator', name: 'Moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'profiles.view', 'notes.manage', 'analytics.view', 'players.kick', 'players.message', 'players.mute'] },
-  { id: 'preset:senior', name: 'Senior moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'inventory.view', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate'] },
+  { id: 'preset:moderator', name: 'Moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'players.kick', 'players.message', 'players.mute'] },
+  { id: 'preset:senior', name: 'Senior moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'inventory.view', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate'] },
   { id: 'preset:admin', name: 'Admin', perms: PERMISSIONS.filter(perm => perm !== 'command.run') },
 ]
 export const EXTRA_COMMAND_PERMS = {
@@ -381,7 +381,8 @@ export async function overviewFor(env, views) {
   for (const view of views) {
     const alerts = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_alerts WHERE server_id = ? AND created_at > ?').bind(view.id, since).first()
     const incidents = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_incidents WHERE server_id = ? AND created_at > ?').bind(view.id, since).first()
-    out.push({ ...view, alerts24h: alerts.n, incidents24h: incidents.n })
+    const reports = await env.COMMUNITY_DB.prepare("SELECT COUNT(*) AS n FROM pd_reports WHERE server_id = ? AND status = 'open'").bind(view.id).first()
+    out.push({ ...view, alerts24h: alerts.n, incidents24h: incidents.n, reportsOpen: reports.n })
   }
   return out
 }

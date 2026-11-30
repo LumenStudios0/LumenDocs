@@ -3,9 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
 import PdIcon from './PdIcon.vue'
 
-const props = defineProps<{ view: string; base: string; perms: string[] }>()
+const props = defineProps<{ view: string; base: string; perms: string[]; focus?: string }>()
 const servers = ref<any[]>([])
-const emit = defineEmits<{ (event: 'select-server', id: string): void }>()
+const emit = defineEmits<{ (event: 'select-server', id: string): void; (event: 'open-profile', uuid: string): void }>()
 const can = (perm: string) => props.perms.includes(perm)
 const api = <T,>(path: string, init: RequestInit = {}) => accountRequest<T>(path, init.body ? { ...init, body: init.body } : init)
 const post = (path: string, body: unknown, method = 'POST') => api<any>(path, { method, body: JSON.stringify(body) })
@@ -142,13 +142,34 @@ async function makeSummary(kind: string) {
 }
 const mins = (ms: number) => `${Math.floor(ms / 60000)}m ${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}s`
 
+// ---------------------------------------------------------------- reports
+const reports = ref<any[]>([])
+const repCounts = ref<Record<string, number>>({})
+const repFilter = ref('')
+const repNotes = ref<Record<string, string>>({})
+const CATS: Record<string, string> = { cheating: 'Cheating', abuse: 'Abuse', griefing: 'Griefing', spam: 'Spam', exploit: 'Exploit', other: 'Other' }
+async function loadReports() {
+  try {
+    const data = await api<any>(`${props.base}/reports${repFilter.value ? `?status=${repFilter.value}` : ''}`)
+    reports.value = data.reports; repCounts.value = data.counts
+  } catch (reason) { fail(reason) }
+}
+async function setReport(report: any, status: string) {
+  try {
+    await post(`${props.base}/reports/${report.id}`, { status, note: repNotes.value[report.id] || '' }, 'PUT')
+    repNotes.value[report.id] = ''
+    await loadReports()
+  } catch (reason) { fail(reason) }
+}
+function filterReports(status: string) { repFilter.value = repFilter.value === status ? '' : status; loadReports() }
+
 // ---------------------------------------------------------------- roles
 const rolesData = ref<any>({ permissions: [], presets: [], custom: [] })
 const newRole = ref('')
 const LABELS: Record<string, string> = {
   'map.view': 'Live map', 'follow.view': 'Follow cam', 'alerts.view': 'Alerts', 'incidents.view': 'Incident replays', 'ai.use': 'AI analysis',
   'profiles.view': 'Player profiles', 'notes.manage': 'Notes & watchlist', 'analytics.view': 'Heatmap, trends, health', 'inventory.view': 'View inventories',
-  'inventory.edit': 'Take / give items', 'players.kick': 'Kick', 'players.message': 'Message', 'players.mute': 'Mute', 'players.ban': 'Ban', 'players.spectate': 'Spectate', 'command.run': 'Console commands',
+  'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick', 'players.message': 'Message', 'players.mute': 'Mute', 'players.ban': 'Ban', 'players.spectate': 'Spectate', 'command.run': 'Console commands',
 }
 async function loadRoles() {
   try { rolesData.value = await api<any>('/plugin-dashboard/gladiator/roles') } catch (reason) { fail(reason) }
@@ -169,18 +190,21 @@ async function loadOverview() {
   try { servers.value = (await api<any>('/plugin-dashboard/gladiator/overview')).servers } catch (reason) { fail(reason) }
 }
 
+let reportTimer: number | undefined
 function enter() {
+  window.clearInterval(reportTimer)
   notice.value = ''
   if (props.view === 'overview') loadOverview()
-  if (props.view === 'profiles') { search(); loadWatchlist(); loadMc() }
+  if (props.view === 'profiles') { search(); loadWatchlist(); loadMc(); if (props.focus) openProfile(props.focus) }
   if (props.view === 'analytics') { loadHeat(); loadTrends(); loadHealth() }
   if (props.view === 'summaries') loadSums()
+  if (props.view === 'reports') { loadReports(); reportTimer = window.setInterval(loadReports, 15000) }
   if (props.view === 'roles') loadRoles()
 }
-watch(() => [props.view, props.base], () => { profile.value = null; enter() })
+watch(() => [props.view, props.base, props.focus], () => { profile.value = null; enter() })
 watch(heatWorld, () => nextTick(drawHeat))
 onMounted(() => { enter(); ticker = window.setInterval(() => { now.value = Date.now() }, 1000) })
-onBeforeUnmount(() => window.clearInterval(ticker))
+onBeforeUnmount(() => { window.clearInterval(ticker); window.clearInterval(reportTimer) })
 </script>
 
 <template>
@@ -197,6 +221,7 @@ onBeforeUnmount(() => window.clearInterval(ticker))
           <span class="ps-muted">{{ item.online ? 'Running' : 'Offline' }} · {{ item.owner === false ? 'shared' : 'yours' }}</span>
           <span class="ps-nums"><b>{{ item.players ?? 0 }}</b> players <b>{{ item.tps ?? '–' }}</b> TPS</span>
           <span class="ps-nums"><b>{{ item.alerts24h ?? 0 }}</b> alerts 24h <b>{{ item.incidents24h ?? 0 }}</b> incidents</span>
+          <span class="ps-nums"><b>{{ item.reportsOpen ?? 0 }}</b> open reports</span>
         </button>
       </div>
     </div>
@@ -310,6 +335,48 @@ onBeforeUnmount(() => window.clearInterval(ticker))
       </div>
     </div>
 
+    <!-- REPORTS -->
+    <div v-if="view === 'reports'" class="ps-card">
+      <h2><PdIcon name="note" :size="20" /> Player reports</h2>
+      <p class="ps-muted">Reports filed in game with <code>/report</code>. Changes here and in the in-game Reports menu stay in sync.</p>
+      <div class="rp-stats">
+        <button v-for="item in [['open', 'Open'], ['investigating', 'Investigating'], ['resolved', 'Resolved'], ['dismissed', 'Dismissed']]" :key="item[0]" class="rp-stat" :class="[item[0], { on: repFilter === item[0] }]" @click="filterReports(item[0])">
+          <b>{{ repCounts[item[0]] || 0 }}</b><span>{{ item[1] }}</span>
+        </button>
+      </div>
+      <article v-for="report in reports" :key="report.id" class="rp" :class="report.status">
+        <header>
+          <span class="rp-avatar">{{ report.target.name.slice(0, 1).toUpperCase() }}</span>
+          <div class="rp-who">
+            <strong>{{ report.target.name }}</strong>
+            <small>reported by {{ report.reporter.name }} · {{ ago(report.at) }}</small>
+          </div>
+          <span class="rp-cat" :class="report.category">{{ CATS[report.category] || report.category }}</span>
+          <span class="rp-status" :class="report.status">{{ report.status }}</span>
+        </header>
+        <p class="rp-reason">{{ report.reason }}</p>
+        <div class="rp-meta">
+          <span title="Risk score when reported">Risk <b>{{ report.risk }}</b></span>
+          <span title="Alerts in the last 24 hours">Alerts 24h <b>{{ report.alerts24h }}</b></span>
+          <span title="All reports against this player">Reports <b>{{ report.totalReports }}</b></span>
+          <span v-if="report.watched"><PdIcon name="eye" :size="14" /> Watchlist</span>
+          <span v-if="report.world">{{ report.world }} {{ Math.round(report.x) }}, {{ Math.round(report.y) }}, {{ Math.round(report.z) }}</span>
+        </div>
+        <p v-if="report.note" class="ps-muted">Note: {{ report.note }}<span v-if="report.handler"> — {{ report.handler }}</span></p>
+        <div class="rp-actions">
+          <button v-if="can('profiles.view')" @click="emit('open-profile', report.target.uuid)"><PdIcon name="profile" :size="14" /> Open profile</button>
+          <template v-if="can('reports.manage')">
+            <input v-model="repNotes[report.id]" placeholder="Add a note (optional)" maxlength="300">
+            <button v-if="report.status !== 'investigating'" @click="setReport(report, 'investigating')">Investigate</button>
+            <button v-if="report.status !== 'resolved'" class="ok" @click="setReport(report, 'resolved')">Resolve</button>
+            <button v-if="report.status !== 'dismissed'" @click="setReport(report, 'dismissed')">Dismiss</button>
+            <button v-if="report.status === 'resolved' || report.status === 'dismissed'" @click="setReport(report, 'open')">Reopen</button>
+          </template>
+        </div>
+      </article>
+      <p v-if="!reports.length" class="ps-muted">{{ repFilter ? 'No reports with this status.' : 'No reports yet. Players can use /report in game.' }}</p>
+    </div>
+
     <!-- ROLES -->
     <div v-if="view === 'roles'" class="ps-card">
       <h2><PdIcon name="key" :size="20" /> Roles</h2>
@@ -370,5 +437,22 @@ onBeforeUnmount(() => window.clearInterval(ticker))
 .ps-role { padding: 12px 0; border-bottom: 1px solid var(--vp-c-divider); }
 .ps-perm { display: inline-flex; align-items: center; gap: 6px; margin: 4px 14px 4px 0; font-size: 13px; }
 .ps-mc label { font-size: 12px; color: var(--vp-c-text-2); }
+.rp-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0; }
+.rp-stat { display: grid; gap: 2px; padding: 12px; text-align: left; } .rp-stat b { font-size: 24px; } .rp-stat span { font-size: 12px; color: var(--vp-c-text-2); }
+.rp-stat.open b { color: #f87171; } .rp-stat.investigating b { color: #fbbf24; } .rp-stat.resolved b { color: #34d399; } .rp-stat.dismissed b { color: #94a3b8; }
+.rp-stat.on { border-color: var(--vp-c-brand-1) !important; background: color-mix(in srgb, var(--vp-c-brand-1) 10%, var(--vp-c-bg)) !important; }
+.rp { padding: 14px; margin-top: 10px; border: 1px solid var(--vp-c-divider); border-left: 3px solid #f87171; border-radius: 10px; background: var(--vp-c-bg); }
+.rp.investigating { border-left-color: #fbbf24; } .rp.resolved { border-left-color: #34d399; } .rp.dismissed { border-left-color: #64748b; opacity: .8; }
+.rp header { display: flex; align-items: center; gap: 10px; }
+.rp-avatar { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; background: color-mix(in srgb, var(--vp-c-brand-1) 22%, var(--vp-c-bg-soft)); }
+.rp-who { display: grid; margin-right: auto; } .rp-who small { color: var(--vp-c-text-2); font-size: 12px; }
+.rp-cat, .rp-status { padding: 2px 10px; border-radius: 99px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; background: var(--vp-c-bg-soft); border: 1px solid var(--vp-c-divider); }
+.rp-cat.cheating { color: #f87171; } .rp-cat.abuse { color: #fb923c; } .rp-cat.griefing { color: #fbbf24; } .rp-cat.exploit { color: #c084fc; }
+.rp-status.open { color: #f87171; } .rp-status.investigating { color: #fbbf24; } .rp-status.resolved { color: #34d399; }
+.rp-reason { margin: 10px 0 8px; line-height: 1.5; }
+.rp-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--vp-c-text-2); } .rp-meta b { color: var(--vp-c-text-1); }
+.rp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; } .rp-actions input { flex: 1; min-width: 160px; }
+.rp-actions .ok { color: #34d399; }
+@media (max-width: 860px) { .rp-stats { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 860px) { .ps-split, .ps-two { grid-template-columns: 1fr; } }
 </style>

@@ -29,6 +29,9 @@ interface Answer {
   tracklist?: boolean
   staff?: boolean
   links?: { title: string; href: string }[]
+  ai?: boolean
+  sources?: { title: string; href: string }[]
+  vote?: number
 }
 
 interface AssistantApiResponse {
@@ -1087,14 +1090,18 @@ async function askQuestion() {
     ? `I found ${results.length === 1 ? 'a useful guide' : 'some useful sections'} for that. Open the links below for step-by-step details.`
     : 'I couldn’t find a close match in the docs. Try including the plugin name or a specific command, or ask for help in our Discord.'
 
+  let aiMeta: { ai: boolean; sources: { title: string; href: string }[]; links: { title: string; href: string }[] } | null = null
   if (assistantEndpoint) {
     try {
+      const session = getDiscordSession()
+      const history = answers.value.filter(item => item.ai).slice(-4).map(item => ({ q: item.question, a: item.reply }))
       const response = await fetch(assistantEndpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session}` } : {}) },
         body: JSON.stringify({
           question,
-          context: context.slice(0, 4),
+          page: window.location.pathname,
+          history,
         }),
         signal: assistantController.signal,
       })
@@ -1105,6 +1112,7 @@ async function askQuestion() {
         throw new Error('Assistant returned an empty answer')
       }
       reply = payload.answer.trim()
+      aiMeta = { ai: true, sources: Array.isArray(payload.sources) ? payload.sources.slice(0, 3) : [], links: Array.isArray(payload.links) ? payload.links.slice(0, 4) : [] }
     } catch (error) {
       console.error('Lumen Docs Assistant request failed:', error)
       reply = 'The AI assistant is temporarily unavailable. Here are the closest matching guides instead.'
@@ -1113,10 +1121,22 @@ async function askQuestion() {
 
   if (generation !== assistantGeneration) return
   if (token !== getDiscordSession() || staffAssistantMode.value) { searching.value = false; return }
-  answers.value.push({ question, results, reply })
+  answers.value.push(aiMeta ? { question, results: [], reply, ...aiMeta } : { question, results, reply })
   query.value = ''
   searching.value = false
   await scrollToLatestResponse(generation)
+}
+
+async function voteAnswer(answer: Answer, vote: number) {
+  answer.vote = vote
+  if (!assistantEndpoint) return
+  try {
+    await fetch(assistantEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ feedback: { vote, question: answer.question, answer: answer.reply } }),
+    })
+  } catch { /* feedback is best effort */ }
 }
 
 async function playTrackFromTracklist(trackName: string) {
@@ -2248,6 +2268,17 @@ onUnmounted(() => {
             <article v-for="(answer, index) in answers" :key="`${index}-${answer.question}`" class="assistant-answer">
               <p class="assistant-question">{{ answer.question }}</p>
               <div v-if="answer.staff" class="assistant-response assistant-staff-response"><RichContent :text="answer.reply" /><nav v-if="answer.links?.length" class="assistant-staff-links" aria-label="Authorized staff tools"><a v-for="link in answer.links" :key="link.href" :href="link.href">{{ link.title }} ↗</a></nav></div>
+              <div v-else-if="answer.ai" class="assistant-response assistant-ai-response">
+                <RichContent :text="answer.reply" />
+                <nav v-if="answer.sources?.length || answer.links?.length" class="assistant-staff-links" aria-label="Related pages">
+                  <a v-for="source in answer.sources" :key="source.href" :href="source.href">{{ source.title }} ↗</a>
+                  <a v-for="item in answer.links" :key="item.href" :href="item.href">{{ item.title }} ↗</a>
+                </nav>
+                <div class="assistant-vote" aria-label="Was this helpful?">
+                  <button type="button" :class="{ on: answer.vote === 1 }" :disabled="!!answer.vote" aria-label="Helpful" @click="voteAnswer(answer, 1)">👍</button>
+                  <button type="button" :class="{ on: answer.vote === -1 }" :disabled="!!answer.vote" aria-label="Not helpful" @click="voteAnswer(answer, -1)">👎</button>
+                </div>
+              </div>
               <p v-else class="assistant-response">{{ answer.reply }}</p>
               <div v-if="answer.tracklist" class="assistant-tracklist" aria-label="Available soundtracks">
                 <article v-for="track in tracklistTracks" :key="track.name" class="assistant-tracklist-item">

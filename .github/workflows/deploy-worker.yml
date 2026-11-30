@@ -6,6 +6,12 @@ on:
       - main
     paths:
       - "worker/**"
+      - "docs/products/**"
+      - "docs/getting-started/**"
+      - "docs/account/**"
+      - "docs/troubleshooting.md"
+      - "docs/known-issues.md"
+      - "scripts/build-assistant-knowledge.mjs"
       - "shared/**"
       - "wrangler.toml"
   workflow_dispatch:
@@ -23,6 +29,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Build assistant knowledge base from the docs
+        run: node scripts/build-assistant-knowledge.mjs
       - name: Provision community D1 and apply migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
