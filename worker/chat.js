@@ -1,6 +1,7 @@
 import { handleCommunity, runCommunityChecks } from './community.js'
 import { handlePluginDashboard, cleanupPluginDashboard } from './plugin-dashboard.js'
 import { adminPermission, getAdminRole, getStaffMembers, hasPermission, higherStaffRecipients, rememberMember, resolveAccess, websiteAdminApi } from './access-control.js'
+import { publicAssistant, cleanupAssistant } from './assistant.js'
 import { claimDiscordPurchases, submitBuiltByBitClaim } from './builtbybit.js'
 import { handleProductTools } from './product-tools.js'
 import { staffAssistant } from './staff-assistant.js'
@@ -1300,92 +1301,14 @@ export default {
       }
     }
 
-    if (!env.DEEPSEEK_API_KEY) {
-      return respond({ error: 'Assistant is not configured' }, 503, origin)
-    }
-
-    const ip = request.headers.get('CF-Connecting-IP')
-    if (!ip) return respond({ error: 'Request could not be verified' }, 400, origin)
-
-    const rateLimit = await env.ASSISTANT_LIMITER.limit({ key: ip })
-    if (!rateLimit.success) {
-      return respond({ error: 'Please wait a moment before asking another question' }, 429, origin)
-    }
-
-    const body = await request.text()
-    if (body.length > 6000) {
-      return respond({ error: 'Request is too large' }, 413, origin)
-    }
-
-    let payload
-    try {
-      payload = JSON.parse(body)
-    } catch {
-      return respond({ error: 'Expected a JSON request' }, 400, origin)
-    }
-
-    const question = typeof payload?.question === 'string' ? payload.question.trim() : ''
-    const context = Array.isArray(payload?.context) ? payload.context.slice(0, 4) : []
-    if (!question || question.length > 500) {
-      return respond({ error: 'Question must be between 1 and 500 characters' }, 400, origin)
-    }
-
-    const excerpts = context
-      .filter(item => typeof item?.title === 'string' && typeof item?.text === 'string')
-      .slice(0, 4)
-      .map(item => `## ${item.title.slice(0, 80)}\n${item.text.slice(0, 1000)}`)
-      .join('\n\n')
-      .slice(0, 4200)
-
-    let upstream
-    try {
-      upstream = await fetch('https://api.deepseek.com/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${env.DEEPSEEK_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'deepseek-chat',
-          temperature: 0.3,
-          max_tokens: 90,
-          messages: [
-            {
-              role: 'system',
-              content: 'You are Lumen Studios’ Minecraft plugin docs assistant. Reply in at most 2 short bullets and 40 words. Use only supplied docs; never guess commands, permissions, versions, settings, or behavior. If unknown, say so and point to https://discord.gg/lumenstudios.',
-            },
-            { role: 'user', content: `Documentation excerpts:\n${excerpts || '(No matching excerpts found.)'}\n\nQuestion:\n${question}` },
-          ],
-        }),
-        signal: AbortSignal.timeout(20000),
-      })
-    } catch {
-      return respond({ error: 'Assistant provider is temporarily unavailable' }, 502, origin)
-    }
-
-    if (!upstream.ok) {
-      return respond({ error: 'Assistant provider returned an error' }, 502, origin)
-    }
-
-    let result
-    try {
-      result = await upstream.json()
-    } catch {
-      return respond({ error: 'Assistant provider returned an invalid response' }, 502, origin)
-    }
-
-    const answer = result?.choices?.[0]?.message?.content
-    if (typeof answer !== 'string' || !answer.trim()) {
-      return respond({ error: 'Assistant provider returned an empty answer' }, 502, origin)
-    }
-
-    return respond({ answer: answer.trim() }, 200, origin)
+    return publicAssistant(request, env, origin, { respond, verifyLoginToken })
   },
 
   async scheduled(_event, env, context) {
     context.waitUntil(Promise.all([
       runCommunityChecks(env).catch(() => undefined),
       cleanupPluginDashboard(env).catch(error => console.error('Plugin dashboard cleanup failed:', error instanceof Error ? error.message : 'Unknown error')),
+      cleanupAssistant(env).catch(() => undefined),
       backfillMemberPoints(env).catch(error => console.error('Lumen Points backfill failed:', error instanceof Error ? error.message : 'Unknown error')),
       reconcileShopCoupons(env).catch(error => console.error('Points shop reconciliation failed:', error instanceof Error ? error.message : 'Unknown error')),
     ]))

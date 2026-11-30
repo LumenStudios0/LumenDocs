@@ -334,3 +334,37 @@ test('profiles, notes, watchlist, roles, punishments, analytics, summaries, link
   await cleanupPluginDashboard(env)
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM pd_trusted').get().n, 0)
 })
+
+test('player reports sync from the plugin, list on the web, update status and mirror back', async t => {
+  const { env, call, sqlite } = await fixture(t)
+  sqlite.prepare("INSERT INTO website_members(discord_id, username, display_name, registered_at) VALUES (?,?,?,?)").run(FRIEND, 'friendly', 'Friendly', '2026-01-01')
+  await call('/plugin-dashboard/me')
+  const created = await call('/plugin-dashboard/gladiator/servers', { method: 'POST', body: { name: 'Main' } })
+  const base = `/plugin-dashboard/gladiator/servers/${created.data.server.id}`
+  const sync = async body => (await handlePluginDashboard(new Request('https://lumenstudio.fyi/api/plugin/gladiator/sync', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + created.data.token }, body: JSON.stringify(body),
+  }), env, 'https://lumenstudio.fyi', '/plugin/gladiator/sync', { respond: (d, s) => new Response(JSON.stringify(d), { status: s }) })).json()
+  const report = { id: 'rep-00000001', ru: uuid(1), rn: 'Reporter', tu: uuid(7), tn: 'Alex', reason: 'flying over spawn', cat: 'cheating', w: 'world', x: 10, y: 80, z: 5, risk: 12, at: Date.now() }
+  await sync({ players: [], reports: [report, report, { id: 'bad', ru: 'nope' }] })
+  const list = await call(`${base}/reports`)
+  assert.equal(list.data.reports.length, 1)
+  assert.equal(list.data.reports[0].target.name, 'Alex')
+  assert.equal(list.data.counts.open, 1)
+  // friend without reports permissions is rejected; a moderator preset can view and manage
+  await call('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: { username: 'friendly' } })
+  assert.equal((await call(`${base}/reports`, { token: 'friend' })).status, 403)
+  await call(`/plugin-dashboard/gladiator/trusted/${FRIEND}`, { method: 'PUT', body: { role: 'preset:moderator' } })
+  assert.equal((await call(`${base}/reports`, { token: 'friend' })).status, 200)
+  assert.equal((await call(`${base}/reports/rep-00000001`, { method: 'PUT', token: 'friend', body: { status: 'bogus' } })).status, 400)
+  assert.equal((await call(`${base}/reports/rep-00000001`, { method: 'PUT', token: 'friend', body: { status: 'resolved', note: 'confirmed fly' } })).status, 200)
+  const after = await call(`${base}/reports?status=resolved`)
+  assert.equal(after.data.reports[0].note, 'confirmed fly')
+  assert.equal((await call(`${base}/reports`, { token: 'stranger' })).status, 403)
+  const mirrored = await sync({ players: [] })
+  assert.equal(mirrored.reportStatus[0].status, 'resolved')
+  // status changed in game flows to the website
+  await sync({ players: [], reportUpdates: [{ id: 'rep-00000001', status: 'dismissed', by: 'IngameMod' }] })
+  const final = await call(`${base}/reports`)
+  assert.equal(final.data.reports[0].status, 'dismissed')
+  assert.equal(final.data.reports[0].handler, 'IngameMod')
+})

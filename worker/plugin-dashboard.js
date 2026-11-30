@@ -8,6 +8,7 @@
 // Plugins authenticate with a per-server token created on the website, never with the license key.
 import { hasPermission, resolveAccess } from './access-control.js'
 import { activeOwnership, activeRegistry, delegatedProducts } from './loyalty.js'
+import { reportStatements, reportStatusFeed, reportRoutes } from './plugin-dashboard-reports.js'
 import {
   PERMISSIONS, STAFF_PERMISSIONS as EXTRA_STAFF_PERMISSIONS, EXTRA_COMMAND_PERMS, ownerRoutes, serverExtraRoutes, overviewFor,
   syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, cleanupExtra,
@@ -296,6 +297,7 @@ export async function pluginSync(request, env, origin, deps) {
       `UPDATE pd_commands SET status = ?, result = ?, done_at = ? WHERE id = ? AND server_id = ?`,
     ).bind(result.ok ? 'done' : 'failed', str(result.msg, 200), now, result.id, server.id))
   }
+  statements.push(...reportStatements(env, server, now, data.reports, data.reportUpdates))
   statements.push(...syncStatements(env, server, now, players, info, info.tps == null ? null : round(num(info.tps, 0, 40), 2)))
   await env.COMMUNITY_DB.batch(statements)
   const pending = (await env.COMMUNITY_DB.prepare(
@@ -311,6 +313,7 @@ export async function pluginSync(request, env, origin, deps) {
     intervalMs: watching ? FAST_MS : SLOW_MS,
     watch: server.watch_until > now && server.watch_uuid ? [server.watch_uuid] : [],
     commands: pending.map(item => ({ id: item.id, kind: item.kind, ...JSON.parse(item.payload) })),
+    reportStatus: await reportStatusFeed(env, server.id),
     serverTime: now,
   })
 }
@@ -592,6 +595,8 @@ export async function pluginDashboard(request, env, origin, path, deps) {
     return send({ id, queued: true }, 202)
   }
 
+  const reportsRoute = await reportRoutes({ request, env, auth, row, parts, send })
+  if (reportsRoute) return reportsRoute
   const extra = await serverExtraRoutes({ request, env, auth, row, parts, send })
   if (extra) return extra
 

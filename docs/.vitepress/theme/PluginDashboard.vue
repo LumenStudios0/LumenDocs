@@ -20,6 +20,7 @@ const TAB_DEFS = [
   { name: 'Follow cam', icon: 'camera', perm: 'follow.view', group: 'main' },
   { name: 'Players', icon: 'users', perm: 'follow.view', group: 'main' },
   { name: 'Profiles', icon: 'profile', perm: 'profiles.view', group: 'main' },
+  { name: 'Reports', icon: 'note', perm: 'reports.view', group: 'main' },
   { name: 'Incidents', icon: 'film', perm: 'incidents.view', group: 'main' },
   { name: 'Alerts', icon: 'alert', perm: 'alerts.view', group: 'main' },
   { name: 'Console', icon: 'terminal', perm: 'actions', group: 'main' },
@@ -29,7 +30,8 @@ const TAB_DEFS = [
   { name: 'Trusted users', icon: 'shield', perm: 'trusted.manage', group: 'advanced' },
   { name: 'Servers', icon: 'server', perm: 'servers.manage', group: 'advanced' },
 ] as const
-const STAFF_VIEW: Record<string, string> = { Overview: 'overview', Profiles: 'profiles', Analytics: 'analytics', 'AI summaries': 'summaries', Roles: 'roles' }
+const STAFF_VIEW: Record<string, string> = { Overview: 'overview', Profiles: 'profiles', Reports: 'reports', Analytics: 'analytics', 'AI summaries': 'summaries', Roles: 'roles' }
+const profileFocus = ref('')
 const advancedOpen = ref(true)
 const navHidden = ref(false)
 try { navHidden.value = localStorage.getItem('pd-nav-hidden') === '1' } catch { /* storage unavailable */ }
@@ -38,7 +40,7 @@ const PERM_LABELS: Record<string, string> = {
   'map.view': 'View live map', 'follow.view': 'Follow players (3D)', 'alerts.view': 'View alerts', 'incidents.view': 'View incident replays',
   'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
   'players.message': 'Message players', 'command.run': 'Run console commands', 'profiles.view': 'Player profiles', 'notes.manage': 'Case notes & watchlist',
-  'analytics.view': 'Heatmap, trends & health', 'players.mute': 'Mute players', 'players.ban': 'Ban players', 'players.spectate': 'Teleport spectate',
+  'analytics.view': 'Heatmap, trends & health', 'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'players.mute': 'Mute players', 'players.ban': 'Ban players', 'players.spectate': 'Teleport spectate',
 }
 
 const tab = ref<string>('Overview')
@@ -672,7 +674,7 @@ onMounted(async () => {
   await loadAll()
   if (serverId.value) { poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}); loadActions() }
   pollTimer = window.setInterval(() => {
-    if (['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Analytics', 'AI summaries'].includes(tab.value)) return
+    if (['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries'].includes(tab.value)) return
     poll()
     if (tab.value === 'Live map' && Date.now() % 10000 < 1600) loadAlerts().catch(() => {})
     if (tab.value === 'Console' || tab.value === 'Players') loadActions()
@@ -720,9 +722,9 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
         <div class="pd-main">
           <p v-if="error" class="pd-error">{{ error }}</p>
 
-          <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
+          <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
 
-          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Analytics', 'AI summaries'].includes(tab)" class="pd-stats">
+          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries'].includes(tab)" class="pd-stats">
             <div><span>Players</span><strong>{{ server.players ?? 0 }}</strong></div>
             <div><span>TPS</span><strong>{{ server.tps ?? '–' }}</strong></div>
             <div><span>Plugin</span><strong>{{ server.pluginVersion || '–' }}</strong></div>
