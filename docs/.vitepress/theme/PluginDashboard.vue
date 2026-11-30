@@ -955,7 +955,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 </template>
 
 <style scoped>
-.pd { max-width: 1400px; margin: 0 auto; padding: 24px 20px 64px; }
+.pd { max-width: none; width: 100%; margin: 0; padding: 24px 24px 64px 12px; box-sizing: border-box; }
 .pd-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .pd-head h1 { margin: 0; font-size: 28px; border: 0; }
 .pd-eyebrow { margin: 0 0 2px; color: var(--vp-c-brand-1); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
