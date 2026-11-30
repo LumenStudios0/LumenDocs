@@ -31,6 +31,9 @@ const TAB_DEFS = [
 ] as const
 const STAFF_VIEW: Record<string, string> = { Overview: 'overview', Profiles: 'profiles', Analytics: 'analytics', 'AI summaries': 'summaries', Roles: 'roles' }
 const advancedOpen = ref(true)
+const navHidden = ref(false)
+try { navHidden.value = localStorage.getItem('pd-nav-hidden') === '1' } catch { /* storage unavailable */ }
+watch(navHidden, value => { try { localStorage.setItem('pd-nav-hidden', value ? '1' : '0') } catch { /* ignore */ } })
 const PERM_LABELS: Record<string, string> = {
   'map.view': 'View live map', 'follow.view': 'Follow players (3D)', 'alerts.view': 'View alerts', 'incidents.view': 'View incident replays',
   'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
@@ -703,13 +706,15 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     </div>
 
     <template v-else>
-      <div class="pd-shell">
+      <div class="pd-shell" :class="{ collapsed: navHidden }">
         <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
+          <button class="pd-fold" :aria-label="navHidden ? 'Show menu' : 'Hide menu'" :title="navHidden ? 'Show menu' : 'Hide menu'" @click="navHidden = !navHidden"><PdIcon name="chevron" :size="16" class="pd-fold-ico" :class="{ flip: navHidden }" /><span v-if="!navHidden">Hide menu</span></button>
+          <a v-if="!navHidden" class="pd-back" href="/account/">← Account menu</a>
           <div v-if="server" class="pd-srv"><strong>{{ server.name }}</strong><span><i class="pd-dot" :class="{ on: server.online }" />{{ server.online ? 'Running' : 'Offline' }}</span></div>
-          <button v-for="def in tabs.filter(item => item.group === 'main')" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><PdIcon :name="def.icon" />{{ def.name }}</button>
+          <button v-for="def in tabs.filter(item => item.group === 'main')" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><PdIcon :name="def.icon" /><span class="pd-lbl">{{ def.name }}</span></button>
           <button v-if="tabs.some(item => item.group === 'advanced')" class="pd-adv" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">ADVANCED<PdIcon name="chevron" :size="14" :class="{ flip: !advancedOpen }" /></button>
           <template v-if="advancedOpen">
-            <button v-for="def in tabs.filter(item => item.group === 'advanced')" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><PdIcon :name="def.icon" />{{ def.name }}</button>
+            <button v-for="def in tabs.filter(item => item.group === 'advanced')" :key="def.name" role="tab" :aria-selected="tab === def.name" :class="{ active: tab === def.name }" @click="tab = def.name"><PdIcon :name="def.icon" /><span class="pd-lbl">{{ def.name }}</span></button>
           </template>
         </nav>
         <div class="pd-main">
@@ -950,13 +955,13 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 </template>
 
 <style scoped>
-.pd { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
+.pd { max-width: 1400px; margin: 0 auto; padding: 24px 20px 64px; }
 .pd-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .pd-head h1 { margin: 0; font-size: 28px; border: 0; }
 .pd-eyebrow { margin: 0 0 2px; color: var(--vp-c-brand-1); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
 .pd-switch { display: flex; align-items: center; gap: 10px; }
 .pd select, .pd input:not([type]), .pd input[type='number'] { padding: 7px 10px; border: 1px solid var(--vp-c-divider); border-radius: 8px; background: var(--vp-c-bg-soft); color: var(--vp-c-text-1); font: inherit; font-size: 13px; }
-.pd-shell { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; }
+.pd-shell { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
 .pd-main { min-width: 0; }
 .pd-tabs { display: flex; flex-direction: column; gap: 4px; position: sticky; top: calc(var(--vp-nav-height, 64px) + 12px); padding: 8px; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: var(--vp-c-bg-soft); }
 .pd-ico { margin-right: 10px; font-size: 16px; }
@@ -1029,4 +1034,13 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-tabs button { gap: 10px; }
 .pd-tabs button.pd-adv { justify-content: space-between; margin-top: 8px; padding: 8px 12px; font-size: 11px; letter-spacing: .08em; color: var(--vp-c-text-3); }
 .pd-adv .flip { transform: rotate(-90deg); }
+.pd-shell.collapsed { grid-template-columns: 56px minmax(0, 1fr); }
+.pd-fold { gap: 8px; font-size: 12px !important; color: var(--vp-c-text-3) !important; }
+.pd-fold-ico { transform: rotate(90deg); } .pd-fold-ico.flip { transform: rotate(-90deg); }
+.pd-back { display: block; padding: 4px 12px 10px; font-size: 12px; color: var(--vp-c-text-3); text-decoration: none; }
+.pd-back:hover { color: var(--vp-c-brand-1); }
+.collapsed .pd-tabs { padding: 8px 4px; align-items: center; }
+.collapsed .pd-tabs button { justify-content: center; padding: 10px; }
+.collapsed .pd-lbl, .collapsed .pd-srv, .collapsed .pd-adv { display: none; }
+@media (max-width: 860px) { .pd-shell.collapsed { grid-template-columns: 1fr; } .collapsed .pd-lbl { display: inline; } }
 </style>
