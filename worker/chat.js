@@ -1144,6 +1144,8 @@ export default {
       path !== '/dinosaur-discoveries' &&
       !path.startsWith('/community') &&
       !path.startsWith('/studio/') &&
+      !path.startsWith('/plugin/') &&
+      !path.startsWith('/plugin-dashboard') &&
       path !== '/auth/me' &&
       path !== '/account/servers' &&
       path !== '/account/license-ips' &&
