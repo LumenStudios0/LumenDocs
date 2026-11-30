@@ -15,7 +15,7 @@ A site-wide redesign, a new sign-in page and big Gladiator additions.
 
 #### Sign in
 
-- New dedicated [sign-in page](/login/) with an animated background, real glass refraction in Chromium browsers and a button that shows each step. The Login/Signup tabs are gone: one button works for new and returning members. See [Signing in](/getting-started/signing-in).
+- New dedicated [sign-in page](/login) with an animated background, real glass refraction in Chromium browsers and a button that shows each step. The Login/Signup tabs are gone: one button works for new and returning members. See [Signing in](/getting-started/signing-in).
 
 #### Gladiator
 

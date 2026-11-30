@@ -7,7 +7,7 @@ description: How to sign in to Lumen Studios with Discord, what we can see, and 
 
 Lumen Studios uses **Discord** for every account. There is no password to remember and no separate sign up: the first time you sign in, your account is created, and every time after that you land back in the same account.
 
-1. Choose **Login** in the header. This opens the [sign-in page](/login/).
+1. Choose **Login** in the header. This opens the [sign-in page](/login).
 2. Choose **Continue with Discord**. The button shows each step (opening Discord, securing your session) and then takes you to Discord.
 3. Approve the request on Discord. You return to the website signed in.
 
