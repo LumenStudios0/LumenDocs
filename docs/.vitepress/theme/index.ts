@@ -1,3 +1,5 @@
+import { getDiscordSession } from './discord-session'
+import { pendingDashboardLinkPath } from './pending-dashboard-link'
 import { navIcons } from './nav-icons'
 import DefaultTheme from 'vitepress/theme'
 import { h, computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -434,6 +436,16 @@ export default {
 
       router.onAfterRouteChange = animatePage
       onMounted(() => {
+        // Back from Discord sign-in with a /gladiator link dashboard code pending: finish linking.
+        // Wait a moment so the sign-in callback has stored the session first.
+        window.setTimeout(() => {
+          const pendingLink = pendingDashboardLinkPath()
+          let signedIn = false
+          try { signedIn = Boolean(getDiscordSession()) } catch {}
+          if (pendingLink && signedIn && window.location.pathname !== '/account/plugin-dashboards/link') {
+            router.go(pendingLink)
+          }
+        }, 800)
         syncStaffTheme()
         studioMotion = createStudioMotion()
         siteChrome = createSiteChrome()

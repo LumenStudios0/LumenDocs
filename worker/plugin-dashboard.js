@@ -13,7 +13,7 @@ import { moduleStatements, moduleRoutes } from './plugin-dashboard-modules.js'
 import { banwaveStatements, banwaveRoutes } from './plugin-dashboard-banwave.js'
 import {
   PERMISSIONS, STAFF_PERMISSIONS as EXTRA_STAFF_PERMISSIONS, EXTRA_COMMAND_PERMS, ownerRoutes, serverExtraRoutes, overviewFor,
-  syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, cleanupExtra,
+  syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, linkCodeRoute, linkCodeClaimRoute, cleanupExtra,
 } from './plugin-dashboard-extra.js'
 
 export const DASHBOARD_PLUGINS = [
@@ -697,7 +697,9 @@ async function handleTrusted(request, env, auth, parts, send) {
 
 export async function handlePluginDashboard(request, env, origin, path, deps) {
   if (path.startsWith('/plugin/gladiator/sync')) return pluginSync(request, env, origin, deps)
+  if (path.startsWith('/plugin/gladiator/link-code/')) return linkCodeRoute(request, env, origin, path, deps)
   if (path.startsWith('/plugin/gladiator/link')) return linkRoute(request, env, origin, deps, ownedPluginIds)
+  if (path === '/plugin-dashboard/link-code') return linkCodeClaimRoute(request, env, origin, deps, ownedPluginIds)
   return pluginDashboard(request, env, origin, path, deps)
 }
 
