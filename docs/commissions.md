@@ -3,7 +3,7 @@ title: Commission pricing
 ---
 
 <script setup>
-import CommissionEstimator from '../.vitepress/theme/CommissionEstimator.vue'
+import CommissionEstimator from './.vitepress/theme/CommissionEstimator.vue'
 </script>
 
 # Build your commission
