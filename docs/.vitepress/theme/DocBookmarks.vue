@@ -38,10 +38,10 @@ onUnmounted(() => window.removeEventListener('lumen-bookmarks-updated', load))
     <label>Find a saved guide<input v-model="search" type="search" placeholder="Guide name or path"></label>
     <p v-if="error" class="website-message website-error" role="alert">{{ error }}</p>
     <div class="website-list"><article v-for="item in filtered" :key="item.path"><h3><a :href="item.path">{{ item.title }}</a></h3><p class="website-note">{{ item.path }}</p><button type="button" :aria-label="`Remove bookmark for ${item.title}`" @click="toggle(item.path, item.title)">Remove bookmark</button></article></div>
-    <p v-if="!filtered.length && !error" class="website-note">No saved pages yet. Open a page and select 🔖 Save this page.</p>
+    <p v-if="!filtered.length && !error" class="website-note">No saved pages yet. Open a page and select Save this page.</p>
     <button type="button" @click="clear">Clear all bookmarks</button>
   </section>
-  <div v-else class="doc-save-guide"><button type="button" :aria-pressed="currentSaved" @click="toggle()">{{ currentSaved ? '🔖 Saved' : '🔖 Save this page' }}</button><a href="/bookmarks">📌 Saved pages</a><p v-if="error" role="alert">{{ error }}</p></div>
+  <div v-else class="doc-save-guide"><button type="button" :aria-pressed="currentSaved" @click="toggle()">{{ currentSaved ? '★ Saved' : '☆ Save this page' }}</button><a href="/bookmarks">Saved pages</a><p v-if="error" role="alert">{{ error }}</p></div>
 </template>
 
 <style scoped>

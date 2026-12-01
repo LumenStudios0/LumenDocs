@@ -1015,10 +1015,7 @@ onUnmounted(() => {
 .staff-license-count { display: grid; min-width: 58px; gap: 3px; text-align: right; font-size: 1.15rem; }
 .staff-license-count small { color: var(--vp-c-text-3); font-size: .65rem; }
 .staff-badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: 1px solid var(--vp-c-divider); border-radius: 999px; color: var(--vp-c-text-2); font-size: .65rem; font-weight: 600; line-height: 1.6; text-transform: capitalize; }
-.staff-badge[data-status]::before { font-size: .72rem; line-height: 1; }
-.staff-badge[data-status=active]::before { content: '✅'; }
-.staff-badge[data-status=revoked]::before, .staff-badge[data-status=expired]::before { content: '⛔'; }
-.staff-badge[data-status=suspended]::before { content: '⏸️'; }
+.staff-badge[data-status]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .staff-badge[data-status=active] { border-color: var(--vp-c-brand-2); color: var(--vp-c-brand-1); }
 .staff-badge:is([data-status=revoked], [data-status=expired]) { border-color: var(--vp-c-danger-2); color: var(--vp-c-danger-1); }
 .staff-badge[data-status=suspended] { border-color: var(--vp-c-warning-2); color: var(--vp-c-warning-1); }

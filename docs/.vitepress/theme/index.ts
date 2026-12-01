@@ -1,3 +1,4 @@
+import { navIcons } from './nav-icons'
 import DefaultTheme from 'vitepress/theme'
 import { h, computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useData, useRouter } from 'vitepress'
@@ -92,27 +93,27 @@ export default {
       const isOperations = computed(() => /^\/(?:account|admin|staff)(?:\/|$)/.test(currentPath.value))
       let traversingHistory = false
       const topNavigationItems = [
-        { text: 'Documentation', link: '/docs/', detail: 'Answers, without the digging.', emoji: '📖', group: 'Explore' },
-        { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', emoji: '🧩', group: 'Explore' },
-        { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', emoji: '🚀', group: 'Explore' },
-        { text: 'Compatibility checker', link: '/getting-started/compatibility', detail: 'Check declared plugin requirements.', emoji: '✅', group: 'Explore' },
-        { text: 'Commissions', link: '/commissions', detail: 'Build and price your own plugin.', emoji: '🛠️', group: 'Build' },
-        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', emoji: '📊', group: 'Build' },
-        { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', emoji: '🗂️', group: 'Account' },
-        { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', emoji: '👤', group: 'Account' },
-        { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', emoji: '🧪', group: 'Account' },
-        { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', emoji: '📰', group: 'Updates' },
-        { text: 'Release notes', link: '/changelogs/', detail: 'See what is new at Lumen.', emoji: '🪵', group: 'Updates' },
-        { text: 'Service status', link: '/status', detail: 'Service health and maintenance.', emoji: '🛰️', group: 'Updates' },
-        { text: 'Support & requests', link: '/reports/', detail: 'Get a hand. Share an idea.', emoji: '💬', group: 'Support' },
+        { text: 'Documentation', link: '/docs/', detail: 'Answers, without the digging.', icon: 'book', group: 'Explore' },
+        { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', icon: 'puzzle', group: 'Explore' },
+        { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', icon: 'rocket', group: 'Explore' },
+        { text: 'Compatibility checker', link: '/getting-started/compatibility', detail: 'Check declared plugin requirements.', icon: 'check', group: 'Explore' },
+        { text: 'Commissions', link: '/commissions', detail: 'Build and price your own plugin.', icon: 'wrench', group: 'Build' },
+        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', icon: 'chart', group: 'Build' },
+        { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', icon: 'folder', group: 'Account' },
+        { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', icon: 'user', group: 'Account' },
+        { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', icon: 'flask', group: 'Account' },
+        { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', icon: 'newspaper', group: 'Updates' },
+        { text: 'Release notes', link: '/changelogs/', detail: 'See what is new at Lumen.', icon: 'tag', group: 'Updates' },
+        { text: 'Service status', link: '/status', detail: 'Service health and maintenance.', icon: 'server', group: 'Updates' },
+        { text: 'Support & requests', link: '/reports/', detail: 'Get a hand. Share an idea.', icon: 'comment', group: 'Support' },
       ]
       const staffNavigationItems = [
-        { text: 'Command center', link: '/staff/', detail: 'Playbooks and shift tools.', emoji: '🎮', group: 'Operations' },
-        { text: 'Staff Dashboard', link: '/admin/', detail: 'Customer access and operations.', emoji: '🛡️', group: 'Operations' },
-        { text: 'Ticket queue', link: '/admin/#tickets', detail: 'Support, trials, updates and status.', emoji: '🎫', group: 'Operations' },
-        { text: 'Plugin playbooks', link: '/staff/?category=Plugin%20playbooks', detail: 'Product-specific support references.', emoji: '📘', group: 'Playbooks' },
-        { text: 'Developer desk', link: '/staff/?category=Developer%20desk', detail: 'Integration and build guidance.', emoji: '⚙️', group: 'Playbooks' },
-        { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', emoji: '🚪', group: 'Playbooks' },
+        { text: 'Command center', link: '/staff/', detail: 'Playbooks and shift tools.', icon: 'terminal', group: 'Operations' },
+        { text: 'Staff Dashboard', link: '/admin/', detail: 'Customer access and operations.', icon: 'shield', group: 'Operations' },
+        { text: 'Ticket queue', link: '/admin/#tickets', detail: 'Support, trials, updates and status.', icon: 'ticket', group: 'Operations' },
+        { text: 'Plugin playbooks', link: '/staff/?category=Plugin%20playbooks', detail: 'Product-specific support references.', icon: 'bookmark', group: 'Playbooks' },
+        { text: 'Developer desk', link: '/staff/?category=Developer%20desk', detail: 'Integration and build guidance.', icon: 'code', group: 'Playbooks' },
+        { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', icon: 'exit', group: 'Playbooks' },
       ]
       let studioMotion: ReturnType<typeof createStudioMotion> | undefined
       let siteChrome: ReturnType<typeof createSiteChrome> | undefined
@@ -684,7 +685,9 @@ export default {
                         style: { '--menu-index': index },
                         onClick: () => { navMenuOpen.value = false },
                       }, [
-                        h('span', { class: 'studio-menu-icon studio-menu-emoji', 'aria-hidden': 'true' }, item.emoji),
+                        h('span', { class: 'studio-menu-icon studio-menu-glyph', 'aria-hidden': 'true' }, [
+                          h('svg', { viewBox: '0 0 24 24', fill: 'currentColor', 'fill-rule': 'evenodd' }, [h('path', { d: navIcons[item.icon] })]),
+                        ]),
                         h('span', { class: 'studio-menu-copy' }, [
                           h('strong', item.text),
                           h('small', item.detail),

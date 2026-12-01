@@ -131,7 +131,6 @@
   letter-spacing: .07em;
   text-transform: uppercase;
 }
-.ticket-support-badge::before { content: '🎧'; font-size: .78rem; }
 .dark .ticket-message-staff { --ticket-staff-color: #d8b4fe; --ticket-staff-soft: #581c87; border-color: #a78bfa; }
 .ticket-routing { padding: 18px; border: 1px solid var(--lumen-card-border); border-radius: 14px; background: var(--lumen-card-bg); }
 .ticket-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -142,15 +141,7 @@
 /* ---- status badges: an emoji dot instead of plain text, so a queue or status page reads
    at a glance instead of needing the label read word-for-word ---- */
 .website-badge[data-status] { color: var(--status-color); background: var(--status-background); border-color: currentColor; }
-.website-badge[data-status]::before { font-size: .78rem; line-height: 1; }
-.website-badge[data-status=operational]::before, .website-badge[data-status=resolved]::before { content: '✅'; }
-.website-badge[data-status=degraded]::before, .website-badge[data-status=waiting]::before { content: '🟡'; }
-.website-badge[data-status=outage]::before { content: '🔴'; }
-.website-badge[data-status=maintenance]::before { content: '🛠️'; }
-.website-badge[data-status=unknown]::before, .website-badge[data-status=closed]::before { content: '⚪'; }
-.website-badge[data-status=open]::before { content: '🔵'; }
-.website-badge[data-status=investigating]::before { content: '🔎'; }
-.website-badge[data-status=answered]::before { content: '💬'; }
+.website-badge[data-status]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .website-badge[data-status=operational], .website-badge[data-status=resolved] { --status-color: #166534; --status-background: #dcfce7; }
 .website-badge[data-status=degraded], .website-badge[data-status=waiting] { --status-color: #854d0e; --status-background: #fef9c3; }
 .website-badge[data-status=outage] { --status-color: #991b1b; --status-background: #fee2e2; }
