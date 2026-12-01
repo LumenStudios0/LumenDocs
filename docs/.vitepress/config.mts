@@ -72,6 +72,7 @@ export default defineConfig({
     nav: [
       { text: 'Documentation', link: '/docs/' },
       { text: 'Plugins', link: '/plugins/' },
+      { text: 'Commissions', link: '/commissions' },
       { text: 'Customer portal', link: '/account/' },
       { text: 'Members', link: '/members/' },
       { text: 'Updates', link: '/updates' },
