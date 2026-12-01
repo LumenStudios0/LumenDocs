@@ -1693,7 +1693,13 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
   overflow-y: auto;
   border: 1px solid var(--lumen-card-border);
   border-radius: 18px;
+  /* --lumen-card-bg is a near-transparent sheen (by design, for cards that sit on a calm
+     background) — it is NOT enough on its own behind a menu that has to stay legible over
+     busy hero content. background-color paints a solid, opaque layer underneath the sheen
+     (CSS paints background-color behind background-image), so the panel reads as solid
+     regardless of how transparent --lumen-card-bg is tuned to be elsewhere. */
   background: var(--lumen-card-bg);
+  background-color: var(--vp-c-bg);
   box-shadow: 0 16px 42px rgb(0 0 0 / 35%);
   transform-origin: top right;
   animation: lumen-nav-panel-enter 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
