@@ -5,7 +5,7 @@ import { communityRequest } from './community-api'
 import { useCommunityService } from './use-community-service'
 import { CommunityUnavailableError } from './community-errors.mjs'
 
-interface Item { id: string; label: string; price: number; days: number; note?: string }
+interface Item { id: string; label: string; price: number; days: number; note?: string; perUnit?: boolean }
 interface Category { id: string; title: string; blurb: string; items: Item[] }
 
 const categories: Category[] = [
@@ -23,12 +23,12 @@ const categories: Category[] = [
     title: 'Core development',
     blurb: 'The building blocks everything else is made from.',
     items: [
-      { id: 'command', label: 'Command / sub-command', price: 0.5, days: 0.1 },
-      { id: 'listener', label: 'Event listener', price: 0.5, days: 0.1 },
-      { id: 'gui', label: 'GUI / menu', price: 3, days: 0.4 },
-      { id: 'api-method', label: 'API method', price: 1, days: 0.2 },
-      { id: 'config-section', label: 'Config section', price: 1, days: 0.1 },
-      { id: 'action-bar', label: 'Message / action bar', price: 0.2, days: 0.05 },
+      { id: 'command', label: 'Command / sub-command', price: 0.5, days: 0.1, perUnit: true },
+      { id: 'listener', label: 'Event listener', price: 0.5, days: 0.1, perUnit: true },
+      { id: 'gui', label: 'GUI / menu', price: 3, days: 0.4, perUnit: true },
+      { id: 'api-method', label: 'API method', price: 1, days: 0.2, perUnit: true },
+      { id: 'config-section', label: 'Config section', price: 1, days: 0.1, perUnit: true },
+      { id: 'action-bar', label: 'Message / action bar', price: 0.2, days: 0.05, perUnit: true },
     ],
   },
   {
@@ -60,14 +60,14 @@ const categories: Category[] = [
     title: 'Gameplay & content',
     blurb: 'The things players interact with directly.',
     items: [
-      { id: 'static-npc', label: 'Static NPC', price: 2, days: 0.3 },
+      { id: 'static-npc', label: 'Static NPC', price: 2, days: 0.3, perUnit: true },
       { id: 'basic-ai', label: 'Basic AI', price: 6, days: 0.8 },
       { id: 'combat-ai', label: 'Combat AI', price: 10, days: 1.3 },
       { id: 'boss-ai', label: 'Advanced / boss AI', price: 20, days: 2.5 },
       { id: 'worldgen', label: 'World generation', price: 15, days: 2 },
-      { id: 'enchant', label: 'Custom enchantment', price: 5, days: 0.6 },
-      { id: 'item', label: 'Custom item', price: 8, days: 0.8 },
-      { id: 'recipe', label: 'Custom recipe', price: 5, days: 0.5 },
+      { id: 'enchant', label: 'Custom enchantment', price: 5, days: 0.6, perUnit: true },
+      { id: 'item', label: 'Custom item', price: 8, days: 0.8, perUnit: true },
+      { id: 'recipe', label: 'Custom recipe', price: 5, days: 0.5, perUnit: true },
       { id: 'animation', label: 'Animation', price: 15, days: 1.5 },
     ],
   },
@@ -113,7 +113,7 @@ const categories: Category[] = [
     title: 'Anti-cheat',
     blurb: 'Detection, staff tools, and review.',
     items: [
-      { id: 'check-module', label: 'Single check module', price: 3, days: 0.8, note: 'One detection type — speed, reach, killaura, etc.' },
+      { id: 'check-module', label: 'Single check module', price: 3, days: 0.8, note: 'One detection type — speed, reach, killaura, etc.', perUnit: true },
       { id: 'fp-tuning', label: 'False-positive tuning pass', price: 4, days: 0.6 },
       { id: 'staff-alerts', label: 'Staff alert system', price: 1, days: 0.2 },
       { id: 'punishments', label: 'Punishment system integration', price: 0, days: 0.3, note: 'Auto-ban/kick/mute on thresholds' },
@@ -159,22 +159,41 @@ const coreTiers = [
   },
 ]
 
-const selected = reactive<Record<string, boolean>>({})
+const qty = reactive<Record<string, number>>({})
 const somethingElse = reactive<Record<string, string>>({})
 const coreTier = ref<'standard' | 'extended' | 'full'>('standard')
 const extraDetails = ref('')
 const estimateShown = ref(false)
 
+const MAX_QTY = 50
+
+function isChecked(id: string) {
+  return (qty[id] ?? 0) > 0
+}
+
+function toggle(id: string) {
+  qty[id] = isChecked(id) ? 0 : 1
+}
+
+function setQty(id: string, value: number) {
+  if (!Number.isFinite(value)) return
+  qty[id] = Math.min(MAX_QTY, Math.max(1, Math.round(value)))
+}
+
+function stepQty(id: string, delta: number) {
+  setQty(id, (qty[id] ?? 1) + delta)
+}
+
 const subtotal = computed(() => {
   let total = 0
   for (const category of categories) {
     for (const item of category.items) {
-      if (selected[item.id]) total += item.price
+      total += item.price * (qty[item.id] ?? 0)
     }
   }
   const tier = coreTiers.find(t => t.id === coreTier.value)!
   total += tier.extraPrice
-  if (total >= 20 && selected['papi']) total -= 0.5
+  if (total >= 20 && isChecked('papi')) total -= 0.5
   return Math.max(0, total)
 })
 
@@ -191,7 +210,7 @@ const totalDays = computed(() => {
   let total = 0.5
   for (const category of categories) {
     for (const item of category.items) {
-      if (selected[item.id]) total += item.days
+      total += item.days * (qty[item.id] ?? 0)
     }
   }
   const tier = coreTiers.find(t => t.id === coreTier.value)!
@@ -211,10 +230,6 @@ const timeLabel = computed(() => {
   const weeks = Math.round(d / 7 * 10) / 10
   return `about ${weeks} weeks`
 })
-
-function toggle(id: string) {
-  selected[id] = !selected[id]
-}
 
 function runEstimate() {
   estimateShown.value = true
@@ -237,7 +252,10 @@ onUnmounted(() => window.removeEventListener('lumen-discord-user', syncSession))
 function buildSummary() {
   const lines: string[] = []
   for (const category of categories) {
-    const picked = category.items.filter(item => selected[item.id]).map(item => `${item.label} ($${item.price})`)
+    const picked = category.items.filter(item => isChecked(item.id)).map(item => {
+      const q = qty[item.id] ?? 1
+      return q > 1 ? `${item.label} x${q} ($${(item.price * q).toFixed(2)})` : `${item.label} ($${item.price.toFixed(2)})`
+    })
     const extra = somethingElse[category.id]?.trim()
     if (picked.length || extra) {
       lines.push(`${category.title}:`)
@@ -309,16 +327,32 @@ async function requestCommission() {
           <p>{{ category.blurb }}</p>
         </header>
         <ul class="estimator-items">
-          <li v-for="item in category.items" :key="item.id">
-            <label class="estimator-check">
-              <input type="checkbox" :checked="!!selected[item.id]" @change="toggle(item.id)">
+          <li v-for="item in category.items" :key="item.id" class="estimator-check">
+            <label class="estimator-check-toggle">
+              <input type="checkbox" :checked="isChecked(item.id)" @change="toggle(item.id)">
               <span class="estimator-check-box" aria-hidden="true" />
               <span class="estimator-check-label">
                 <span class="estimator-check-name">{{ item.label }}</span>
                 <span v-if="item.note" class="estimator-check-note">{{ item.note }}</span>
               </span>
-              <span class="estimator-check-price">{{ item.price > 0 ? `$${item.price}` : 'Free' }}</span>
             </label>
+            <div class="estimator-check-right">
+              <div v-if="item.perUnit && isChecked(item.id)" class="estimator-qty">
+                <button type="button" class="estimator-qty-btn" aria-label="Decrease quantity" @click="stepQty(item.id, -1)">−</button>
+                <input
+                  class="estimator-qty-input"
+                  type="number"
+                  min="1"
+                  :max="MAX_QTY"
+                  :value="qty[item.id]"
+                  @input="setQty(item.id, Number(($event.target as HTMLInputElement).value))"
+                >
+                <button type="button" class="estimator-qty-btn" aria-label="Increase quantity" @click="stepQty(item.id, 1)">+</button>
+              </div>
+              <span class="estimator-check-price">
+                {{ item.price === 0 ? 'Free' : (item.perUnit && (qty[item.id] ?? 1) > 1 ? `$${(item.price * (qty[item.id] ?? 1)).toFixed(2)}` : `$${item.price}`) }}
+              </span>
+            </div>
           </li>
         </ul>
         <label class="estimator-else">
@@ -456,13 +490,12 @@ async function requestCommission() {
 }
 
 .estimator-check {
-  display: grid;
-  grid-template-columns: 20px 1fr auto;
-  align-items: start;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 10px;
   padding: 7px 4px;
   border-radius: 8px;
-  cursor: pointer;
   transition: background var(--lumen-duration-fast) var(--lumen-easing-ease);
 }
 
@@ -470,7 +503,16 @@ async function requestCommission() {
   background: var(--vp-c-brand-soft);
 }
 
-.estimator-check input[type='checkbox'] {
+.estimator-check-toggle {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  align-items: start;
+  gap: 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.estimator-check-toggle input[type='checkbox'] {
   position: absolute;
   opacity: 0;
   width: 20px;
@@ -486,15 +528,16 @@ async function requestCommission() {
   border: 1.5px solid var(--lumen-card-border);
   display: inline-block;
   position: relative;
+  flex-shrink: 0;
   transition: all var(--lumen-duration-fast) var(--lumen-easing-ease);
 }
 
-.estimator-check input:checked + .estimator-check-box {
+.estimator-check-toggle input:checked + .estimator-check-box {
   background: var(--vp-c-brand-1);
   border-color: var(--vp-c-brand-1);
 }
 
-.estimator-check input:checked + .estimator-check-box::after {
+.estimator-check-toggle input:checked + .estimator-check-box::after {
   content: '';
   position: absolute;
   left: 5px;
@@ -506,7 +549,7 @@ async function requestCommission() {
   transform: rotate(45deg);
 }
 
-.estimator-check input:focus-visible + .estimator-check-box {
+.estimator-check-toggle input:focus-visible + .estimator-check-box {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
@@ -525,6 +568,60 @@ async function requestCommission() {
 .estimator-check-note {
   font-size: 0.72rem;
   color: var(--lumen-card-muted);
+}
+
+.estimator-check-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.estimator-qty {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.estimator-qty-btn {
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  border-radius: 6px;
+  border: 1px solid var(--lumen-card-border);
+  background: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--lumen-duration-fast) var(--lumen-easing-ease);
+}
+
+.estimator-qty-btn:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.estimator-qty-input {
+  width: 36px;
+  text-align: center;
+  border: 1px solid var(--lumen-card-border);
+  border-radius: 6px;
+  padding: 2px 2px;
+  font-size: 0.8rem;
+  background: transparent;
+  color: inherit;
+  /* Hide native spinners; the +/- buttons cover that */
+  -moz-appearance: textfield;
+}
+
+.estimator-qty-input::-webkit-outer-spin-button,
+.estimator-qty-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .estimator-check-price {
