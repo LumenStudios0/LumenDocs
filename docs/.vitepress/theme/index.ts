@@ -92,27 +92,27 @@ export default {
       const isOperations = computed(() => /^\/(?:account|admin|staff)(?:\/|$)/.test(currentPath.value))
       let traversingHistory = false
       const topNavigationItems = [
-        { text: 'Documentation', link: '/docs/', detail: 'Answers, without the digging.', icon: 'M4 3h12l4 4v14H4zM14 3v6h6M8 13h8M8 17h5' },
-        { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', icon: 'm12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8M12 13v9' },
-        { text: 'Commissions', link: '/commissions', detail: 'Build and price your own plugin.', icon: 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
-        { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', icon: 'M3 4h18v16H3zM3 9h18M9 9v11' },
-        { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-3a8 8 0 0 1 16 0v3' },
-        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', icon: 'M3 4h18v16H3zM7 15l3-4 3 2 4-5' },
-        { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', icon: 'M12 3v9l6 3M5 5a9 9 0 1 0 14 0' },
-        { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', icon: 'M4 4h16v16H4zM7 8h10M7 12h10M7 16h6' },
-        { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', icon: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z' },
-        { text: 'Support & requests', link: '/reports/', detail: 'Get a hand. Share an idea.', icon: 'M4 4h16v12H9l-5 5zM8 8h8M8 12h5' },
-        { text: 'Release notes', link: '/changelogs/', detail: 'See what is new at Lumen.', icon: 'M12 8v5l3 2M4 6a9 9 0 1 1-1 9M3 3v5h5' },
-        { text: 'Compatibility checker', link: '/getting-started/compatibility', detail: 'Check declared plugin requirements.', icon: 'm5 12 4 4L19 6' },
-        { text: 'Service status', link: '/status', detail: 'Service health and maintenance.', icon: 'M3 12h4l3-7 4 14 3-7h4' },
+        { text: 'Documentation', link: '/docs/', detail: 'Answers, without the digging.', emoji: '📖' },
+        { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', emoji: '🧩' },
+        { text: 'Commissions', link: '/commissions', detail: 'Build and price your own plugin.', emoji: '🛠️' },
+        { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', emoji: '🗂️' },
+        { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', emoji: '👤' },
+        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', emoji: '📊' },
+        { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', emoji: '🧪' },
+        { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', emoji: '📰' },
+        { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', emoji: '🚀' },
+        { text: 'Support & requests', link: '/reports/', detail: 'Get a hand. Share an idea.', emoji: '💬' },
+        { text: 'Release notes', link: '/changelogs/', detail: 'See what is new at Lumen.', emoji: '🪵' },
+        { text: 'Compatibility checker', link: '/getting-started/compatibility', detail: 'Check declared plugin requirements.', emoji: '✅' },
+        { text: 'Service status', link: '/status', detail: 'Service health and maintenance.', emoji: '🛰️' },
       ]
       const staffNavigationItems = [
-        { text: 'Command center', link: '/staff/', detail: 'Playbooks and shift tools.', icon: 'M3 4h18v16H3zM3 9h18M9 9v11' },
-        { text: 'Staff Dashboard', link: '/admin/', detail: 'Customer access and operations.', icon: 'M4 4h16v16H4zM7 8h10M7 12h10' },
-        { text: 'Ticket queue', link: '/admin/#tickets', detail: 'Support, trials, updates and status.', icon: 'M4 4h16v12H9l-5 5zM8 8h8' },
-        { text: 'Plugin playbooks', link: '/staff/?category=Plugin%20playbooks', detail: 'Product-specific support references.', icon: 'm12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8' },
-        { text: 'Developer desk', link: '/staff/?category=Developer%20desk', detail: 'Integration and build guidance.', icon: 'm8 6-6 6 6 6M16 6l6 6-6 6' },
-        { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', icon: 'M4 12h16M14 6l6 6-6 6' },
+        { text: 'Command center', link: '/staff/', detail: 'Playbooks and shift tools.', emoji: '🎮' },
+        { text: 'Staff Dashboard', link: '/admin/', detail: 'Customer access and operations.', emoji: '🛡️' },
+        { text: 'Ticket queue', link: '/admin/#tickets', detail: 'Support, trials, updates and status.', emoji: '🎫' },
+        { text: 'Plugin playbooks', link: '/staff/?category=Plugin%20playbooks', detail: 'Product-specific support references.', emoji: '📘' },
+        { text: 'Developer desk', link: '/staff/?category=Developer%20desk', detail: 'Integration and build guidance.', emoji: '⚙️' },
+        { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', emoji: '🚪' },
       ]
       let studioMotion: ReturnType<typeof createStudioMotion> | undefined
       let siteChrome: ReturnType<typeof createSiteChrome> | undefined
@@ -525,13 +525,30 @@ export default {
           h('nav', { class: 'studio-breadcrumbs', 'aria-label': 'Breadcrumb' }, [
           h('a', { href: '/' }, 'Lumen'),
           h('span', { 'aria-hidden': 'true' }, '/'),
-          h('a', { href: '/docs/' }, 'Guidebook'),
+          h('a', { href: '/docs/' }, 'Docs'),
           h('span', { 'aria-hidden': 'true' }, '/'),
           h('span', { 'aria-current': 'page' }, page.value.title),
           ]),
           currentPath.value !== '/bookmarks' && h(DocBookmarks),
         ],
         'layout-top': () => [
+          // Real liquid-glass refraction: feTurbulence warps a fractal noise field, feDisplacementMap
+          // uses that field to bend the backdrop under glass surfaces (nav pill, menu panels, cards)
+          // the way a curved piece of glass lenses what's behind it — not a flat CSS blur.
+          h('svg', { class: 'lumen-liquid-glass-defs', 'aria-hidden': 'true', focusable: 'false' }, [
+            h('defs', [
+              h('filter', { id: 'lumen-liquid-glass', x: '-20%', y: '-20%', width: '140%', height: '140%', colorInterpolationFilters: 'sRGB' }, [
+                h('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.008 0.012', numOctaves: 2, seed: 7, result: 'noise' }),
+                h('feGaussianBlur', { in: 'noise', stdDeviation: 2, result: 'softNoise' }),
+                h('feDisplacementMap', { in: 'SourceGraphic', in2: 'softNoise', scale: 18, xChannelSelector: 'R', yChannelSelector: 'G' }),
+              ]),
+              h('filter', { id: 'lumen-liquid-glass-strong', x: '-20%', y: '-20%', width: '140%', height: '140%', colorInterpolationFilters: 'sRGB' }, [
+                h('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.01 0.018', numOctaves: 2, seed: 11, result: 'noise2' }),
+                h('feGaussianBlur', { in: 'noise2', stdDeviation: 2.4, result: 'softNoise2' }),
+                h('feDisplacementMap', { in: 'SourceGraphic', in2: 'softNoise2', scale: 30, xChannelSelector: 'R', yChannelSelector: 'G' }),
+              ]),
+            ]),
+          ]),
           h('div', { class: 'lumen-route-sweep', 'aria-hidden': 'true' }),
           h('div', { class: 'lumen-day-night-fade', 'aria-hidden': 'true' }),
           h('div', { class: 'lumen-motion-backdrop', 'aria-hidden': 'true' }, [
@@ -674,9 +691,7 @@ export default {
                   style: { '--menu-index': index },
                   onClick: () => { navMenuOpen.value = false },
                 }, [
-                  h('span', { class: 'studio-menu-icon', 'aria-hidden': 'true' }, [
-                    h('svg', { viewBox: '0 0 24 24' }, [h('path', { d: item.icon })]),
-                  ]),
+                  h('span', { class: 'studio-menu-icon studio-menu-emoji', 'aria-hidden': 'true' }, item.emoji),
                   h('span', { class: 'studio-menu-copy' }, [
                     h('strong', item.text),
                     h('small', item.detail),

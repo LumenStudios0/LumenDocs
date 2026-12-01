@@ -23,12 +23,12 @@ const categories: Category[] = [
     title: 'Core development',
     blurb: 'The building blocks everything else is made from.',
     items: [
-      { id: 'command', label: 'Command / sub-command', price: 0.5, days: 0.1, perUnit: true },
-      { id: 'listener', label: 'Event listener', price: 0.5, days: 0.1, perUnit: true },
-      { id: 'gui', label: 'GUI / menu', price: 3, days: 0.4, perUnit: true },
-      { id: 'api-method', label: 'API method', price: 1, days: 0.2, perUnit: true },
-      { id: 'config-section', label: 'Config section', price: 1, days: 0.1, perUnit: true },
-      { id: 'action-bar', label: 'Message / action bar', price: 0.2, days: 0.05, perUnit: true },
+      { id: 'command', label: 'Command / sub-command', price: 0.25, days: 0.1, perUnit: true },
+      { id: 'listener', label: 'Event listener', price: 0.25, days: 0.1, perUnit: true },
+      { id: 'gui', label: 'GUI / menu', price: 1.5, days: 0.4, perUnit: true },
+      { id: 'api-method', label: 'API method', price: 0.5, days: 0.2, perUnit: true },
+      { id: 'config-section', label: 'Config section', price: 0.5, days: 0.1, perUnit: true },
+      { id: 'action-bar', label: 'Message / action bar', price: 0.1, days: 0.05, perUnit: true },
     ],
   },
   {
