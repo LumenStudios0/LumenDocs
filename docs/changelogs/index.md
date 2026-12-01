@@ -2,6 +2,20 @@
 
 ## Website updates
 
+### December 1, 2026
+
+#### Gladiator 1.4.1
+
+- **Minecraft 26.2 and 26.3 support.** The supported range is now 1.21.6–1.21.11 and 26.1–26.3. Minecraft 26.x servers need Java 25.
+- **PacketEvents check for 26.3:** 26.3 changed packet IDs, so PacketEvents older than 2.14.0 won't run on it. Gladiator now warns at startup instead of packet protections silently not running.
+- **`/gladiator link dashboard`:** run it on your server, click the link in chat and confirm on the website. The server connects to your dashboard in seconds, with no restart and no token to paste. See [Link a server](/products/gladiator#link-a-server).
+
+#### Website
+
+- The Gladiator dashboard has a new **Link a server** tab with the steps, and servers that haven't connected yet show the same guide.
+- The site menu now uses simple solid icons, and status badges use a coloured dot.
+- The [compatibility checker](/getting-started/compatibility) has Gladiator's new version range and recognises the "PacketEvents too old" warning.
+
 ### November 30, 2026
 
 A site-wide redesign, a new sign-in page and big Gladiator additions.

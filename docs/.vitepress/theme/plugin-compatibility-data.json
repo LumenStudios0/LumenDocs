@@ -9,15 +9,15 @@
       "status": "available",
       "apiVersion": "1.21.6",
       "java": 21,
-      "software": ["Bukkit", "Spigot", "Paper", "Purpur"],
+      "software": ["Bukkit", "Spigot", "Paper", "Purpur", "Folia"],
       "dependencies": [],
       "optionalDependencies": ["Geyser-Spigot", "floodgate", "packetevents"],
-      "notes": ["The README documents Minecraft 1.21.6–1.21.11; this is not a guarantee of testing on every server build.", "Packet masking requires a compatible PacketEvents installation."],
+      "notes": ["Version 1.4.1 supports Minecraft 1.21.6–1.21.11 and 26.1–26.3; this is not a guarantee of testing on every server build.", "Minecraft 26.x servers need Java 25; the plugin itself needs Java 21+.", "Packet features need PacketEvents. On 26.3, PacketEvents 2.14.0 or newer is required."],
       "sources": [
-        {"path": "src/main/resources/plugin.yml", "ref": "af40d399f263a9e637c614ff35395a9ad48166de", "evidence": "api-version: '1.21.6'; softdepend: [Geyser-Spigot, floodgate, packetevents]"},
-        {"path": "pom.xml", "ref": "af40d399f263a9e637c614ff35395a9ad48166de", "evidence": "maven.compiler.release: 21; Spigot API 1.21.6"},
-        {"path": "README.md", "ref": "af40d399f263a9e637c614ff35395a9ad48166de", "evidence": "Documents Bukkit, Spigot, Paper and Purpur on Minecraft 1.21.6 through 1.21.11."},
-        {"path": "src/main/java/com/lumenstudios/gladiator/GladiatorPlugin.java", "ref": "af40d399f263a9e637c614ff35395a9ad48166de", "evidence": "Logs when PacketEvents is not installed and masking is unavailable."}
+        {"path": "src/main/resources/plugin.yml", "ref": "802ce5cb0de0a2e53d33eddbed267fa128117636", "evidence": "version: 1.4.1; api-version: '1.21.6'; folia-supported: true; softdepend: [Geyser-Spigot, floodgate, packetevents]"},
+        {"path": "pom.xml", "ref": "802ce5cb0de0a2e53d33eddbed267fa128117636", "evidence": "maven.compiler.release: 21; Spigot API 1.21.6; PacketEvents 2.14.0"},
+        {"path": "src/main/java/com/lumenstudios/gladiator/ServerCompatibility.java", "ref": "802ce5cb0de0a2e53d33eddbed267fa128117636", "evidence": "Supported range 1.21.6-1.21.11 and 26.1-26.3; flags PacketEvents older than 2.14.0 on 26.3+."},
+        {"path": "src/main/java/com/lumenstudios/gladiator/GladiatorPlugin.java", "ref": "802ce5cb0de0a2e53d33eddbed267fa128117636", "evidence": "Logs when PacketEvents is not installed (masking unavailable) or too old for 26.3."}
       ]
     },
     {
@@ -326,6 +326,15 @@
       "productIds": ["gladiator"],
       "cause": "PacketEvents is absent (GLADIATOR, src/main/java/com/lumenstudios/gladiator/GladiatorPlugin.java, commit af40d399f263a9e637c614ff35395a9ad48166de).",
       "steps": ["Install a PacketEvents release compatible with the exact server software and protocol.", "Restart and check the startup log."],
+      "docs": "/products/gladiator#troubleshooting"
+    },
+    {
+      "id": "gladiator-packetevents-too-old",
+      "title": "Gladiator: PacketEvents too old for Minecraft 26.3",
+      "match": ["is too old for Minecraft"],
+      "productIds": ["gladiator"],
+      "cause": "Minecraft 26.3 changed packet IDs, and PacketEvents builds older than 2.14.0 refuse to run on it (GLADIATOR, src/main/java/com/lumenstudios/gladiator/ServerCompatibility.java, commit 802ce5cb0de0a2e53d33eddbed267fa128117636).",
+      "steps": ["Download PacketEvents 2.14.0 or newer and replace the old jar in plugins/.", "Restart the server and check that the warning is gone.", "Run /gladiator test to confirm packet protections are active."],
       "docs": "/products/gladiator#troubleshooting"
     },
     {

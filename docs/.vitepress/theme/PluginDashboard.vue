@@ -5,6 +5,7 @@ import PdIcon from './PdIcon.vue'
 import PdStaff from './PdStaff.vue'
 import PdModules from './PdModules.vue'
 import PdBanWave from './PdBanWave.vue'
+import PdLinkGuide from './PdLinkGuide.vue'
 
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
 type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
@@ -26,6 +27,7 @@ const TAB_DEFS = [
   { name: 'Incidents', icon: 'film', perm: 'incidents.view', group: 'main' },
   { name: 'Alerts', icon: 'alert', perm: 'alerts.view', group: 'main' },
   { name: 'Console', icon: 'terminal', perm: 'actions', group: 'main' },
+  { name: 'Link a server', icon: 'link', perm: 'link', group: 'main' },
   { name: 'Analytics', icon: 'heat', perm: 'analytics.view', group: 'advanced' },
   { name: 'AI summaries', icon: 'spark', perm: 'ai.use', group: 'advanced' },
   { name: 'Modules', icon: 'shield', perm: 'modules.view', group: 'advanced' },
@@ -91,7 +93,9 @@ async function queueWatched() {
     error.value = ''
   } catch (failure: any) { error.value = failure?.message || 'Could not queue the player.' }
 }
-const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'any' ? true : def.perm === 'actions'
+const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'any' ? true
+  : def.perm === 'link' ? !servers.value.length || can('servers.manage')
+  : def.perm === 'actions'
   ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
 const watched = computed(() => players.value.find(player => player.u === watchId.value))
 const worlds = computed(() => [...new Set(players.value.map(player => player.w))])
@@ -757,7 +761,10 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <PdBanWave v-if="server && tab === 'Ban wave'" :base="base" :perms="server.perms || []" />
           <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
 
-          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries'].includes(tab)" class="pd-stats">
+          <PdLinkGuide v-if="tab === 'Link a server'" @open-servers="tab = 'Servers'" />
+          <PdLinkGuide v-else-if="server && server.owner !== false && !server.lastSeenAt && !['Servers', 'Trusted users', 'Roles'].includes(tab)" compact />
+
+          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries', 'Link a server'].includes(tab)" class="pd-stats">
             <div><span>Players</span><strong>{{ server.players ?? 0 }}</strong></div>
             <div><span>TPS</span><strong>{{ server.tps ?? '–' }}</strong></div>
             <div><span>Plugin</span><strong>{{ server.pluginVersion || '–' }}</strong></div>
@@ -765,10 +772,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
             <div><span>Last sync</span><strong>{{ ago(server.lastSeenAt) }}</strong></div>
           </div>
 
-          <div v-if="!servers.length" class="pd-card">
-            <h2>Connecting your server…</h2>
-            <p>Setting up your server automatically.</p>
-          </div>
+          <PdLinkGuide v-if="!servers.length && tab !== 'Link a server'" />
 
           <!-- LIVE MAP -->
           <div v-show="tab === 'Live map' && servers.length" class="pd-split">
@@ -967,6 +971,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <!-- SERVERS -->
           <div v-if="tab === 'Servers'" class="pd-card">
             <h2>Connected servers</h2>
+            <p class="pd-muted">Fastest way to add a server: run <code>/gladiator link dashboard</code> on it and click the link. <a href="#" @click.prevent="tab = 'Link a server'">How it works</a></p>
             <div v-for="item in servers.filter(entry => entry.owner)" :key="item.id" class="pd-alert">
               <strong>{{ item.name }}</strong>
               <span class="pd-pill" :class="{ on: item.online }">{{ item.online ? 'Online' : 'Offline' }}</span>
@@ -975,7 +980,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
               <button class="pd-link danger" @click="remove(item.id)">Disconnect</button>
             </div>
             <div class="pd-form">
-              <button :disabled="busy" @click="createServer()">Add another server</button>
+              <button :disabled="busy" @click="createServer()">Add a server with a token instead</button>
             </div>
             <div v-if="newToken" class="pd-token">
               <p>Copy this token now — it is shown once. Add it to Gladiator's <code>config.yml</code>:</p>

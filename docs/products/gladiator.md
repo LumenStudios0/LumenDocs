@@ -1,6 +1,6 @@
 # Gladiator
 
-<span class="compat-badge">Minecraft 1.21.6–26.2 · Java 21+ · Bukkit, Spigot, Paper, Purpur, Folia</span>
+<span class="compat-badge">Minecraft 1.21.6–1.21.11 and 26.1–26.3 · Java 21+ · Bukkit, Spigot, Paper, Purpur, Folia · Latest: 1.4.1</span>
 
 Gladiator brings server-side security checks and staff tools together. Many checks use normal Bukkit events; packet masking and a few other features need a compatible PacketEvents install.
 
@@ -12,7 +12,7 @@ Gladiator brings server-side security checks and staff tools together. Many chec
 - A behaviour check suite of 140+ small detectors (Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets) that only alert when several detectors agree.
 - Blocked mods: 200+ cheat clients and unfair-advantage mods are kicked (or warned, banned, or queued) by client brand and plugin channels.
 - Hooks into other anti-cheats (Vulcan, Grim, Matrix, Spartan, AAC and more) so their flags count toward the same incident as Gladiator's own checks.
-- Runs on Folia as well as Paper/Spigot/Purpur, and accepts 26.1+ servers.
+- Runs on Folia as well as Paper/Spigot/Purpur, and supports Minecraft 26.1, 26.2 and 26.3.
 - Ban waves: queue cheaters and ban them together, from a command, the in-game dashboard or the website.
 - Configurable alerting, violation scoring, check thresholds, and enforcement modes.
 - A dashboard for module status, player profiles, security logs, and diagnostics, in game and on the website.
@@ -23,9 +23,9 @@ Gladiator brings server-side security checks and staff tools together. Many chec
 
 ## Installation
 
-1. Use Minecraft 1.21.6–1.21.11 on Spigot, Bukkit, Paper, or Purpur, with Java 21+.
-2. Install Gladiator in `plugins/` and start the server.
-3. Install a PacketEvents release that explicitly supports the exact server software and protocol if using packet masking. It is not bundled.
+1. Use Minecraft 1.21.6–1.21.11 or 26.1–26.3 on Spigot, Bukkit, Paper, Purpur or Folia, with Java 21+ (Minecraft 26.x itself needs Java 25).
+2. Install Gladiator in `plugins/` and start the server. When updating, delete the old Gladiator jar first so only one copy is in the folder.
+3. For packet masking and the packet limiter, install PacketEvents (it is not bundled). On **Minecraft 26.3 you need PacketEvents 2.14.0 or newer**: 26.3 changed packet IDs and older PacketEvents builds refuse to start on it. Gladiator logs a warning at startup if yours is too old.
 4. Configure `config.yml`, `anticheat.yml`, and `ores.yml`; run `/gladiator test` to inspect module and integration status.
 5. Test your exact server build and tune alert thresholds before enabling punishments.
 
@@ -36,6 +36,7 @@ Paper and Purpur have their own native Anti-Xray settings. Configure those per w
 | Command | Purpose | Permission |
 | --- | --- | --- |
 | `/gladiator` / `/gladiator dashboard` | Open the staff dashboard | Dashboard access is permission-gated |
+| `/gladiator link dashboard` | Link this server to your web dashboard with a clickable link ([how](#link-a-server)) | `gladiator.dashboard.link` (op by default, in `gladiator.admin`) |
 | `/gladiator reload` | Reload settings | `gladiator.admin` |
 | `/gladiator test` | Read-only module/integration diagnostics | `gladiator.test` (granted by `gladiator.admin`) |
 | `/gladiator test alerts [module\|all]` | Send labelled test alerts | `gladiator.test` |
@@ -103,6 +104,7 @@ These checks have not been tested against real cheat clients. Start with `alert`
 ## Troubleshooting
 
 - **Masking isn’t available:** check that PacketEvents supports your exact server version, then run `/gladiator test` and review the startup log.
+- **“PacketEvents … is too old for Minecraft 26.3”:** update PacketEvents to 2.14.0 or newer. Until you do, packet-based protections don't run (everything else does).
 - **A packet counter is still at zero:** it only counts relevant traffic since startup; nothing may have triggered it yet.
 - **Bedrock players aren’t recognized:** check Geyser/Floodgate and, if you use a proxy, its forwarding settings and shared key.
 - **A behaviour check keeps alerting on someone legitimate:** raise that family's `min-weight` or `confirmations`, switch off the single detector in the Modules tab, or exempt the player. Make sure the server is not lagging, since the engine already pauses under low TPS.
@@ -117,10 +119,33 @@ These checks have not been tested against real cheat clients. Start with `alert`
 
 The online dashboard shows your server's live map, 3D follow cam, incident replays, player profiles, case notes, watchlist, heatmap, trends, server health, reports and AI summaries. It is opt-in and outbound-only: Gladiator makes HTTPS requests to lumenstudio.fyi and opens no ports.
 
-1. Own a Gladiator license and sign in on lumenstudio.fyi with the same Discord account.
-2. Open **Account → Plugin dashboards → Gladiator** once. This links your license key to your dashboard.
-3. In `plugins/Gladiator/config.yml` set `dashboard.enabled: true` and restart. With `dashboard.link-by-license: true` (the default) the plugin links itself using your `license-key`; you do not paste a token. You can still paste a token in `dashboard.token`.
-4. Remote actions are off until you enable them under `dashboard.remote-actions`: `enabled`, `kick-and-message`, `inventory`, `console-commands`, `punishments` (ban/mute), `spectate` and `modules` (edit modules and settings from the website). Dangerous console commands stay blocked through `blocked-commands`.
+You need a Gladiator license on the Discord account you sign in with on lumenstudio.fyi. Connect a server with [`/gladiator link dashboard`](#link-a-server) (easiest), or with one of the [other methods](#other-ways-to-connect).
+
+Remote actions are off until you enable them under `dashboard.remote-actions`: `enabled`, `kick-and-message`, `inventory`, `console-commands`, `punishments` (ban/mute), `spectate` and `modules` (edit modules and settings from the website). Dangerous console commands stay blocked through `blocked-commands`.
+
+### Link a server
+
+Requires Gladiator 1.4.1 or newer.
+
+1. On the server, run `/gladiator link dashboard` in game or in the console. You need `gladiator.dashboard.link`, which operators have by default.
+2. Click **[Open dashboard link]** in chat. From the console, open the link it prints.
+3. Sign in with the Discord account that owns the license, check the code matches the one in your console, and press **Link this server**.
+4. Within a few seconds the server says *Linked to … Gladiator dashboard* and appears in your dashboard's server menu. Nothing to restart or paste: Gladiator turns `dashboard.enabled` on and saves its token in `plugins/Gladiator/dashboard-link.token`.
+
+The link works once and expires after 10 minutes; run the command again for a new one. Linking the same server again reuses its existing dashboard entry. Each license can connect up to 10 servers. The same steps are on the **Link a server** tab of the dashboard.
+
+If it fails:
+
+- **“Unknown command”:** update Gladiator to 1.4.1 or newer.
+- **“Could not reach the dashboard service”:** the server can't make outbound HTTPS requests to lumenstudio.fyi. Check your host's firewall.
+- **“You need an active Gladiator license”:** you signed in with a different Discord account, or the license isn't claimed yet (see [Licensing](/getting-started/licensing)).
+- **“already has 10 connected servers”:** disconnect an unused one on the dashboard's Servers tab.
+- **On Folia:** linking works, but live sync stays off on Folia for now.
+
+### Other ways to connect
+
+- **License key:** open **Account → Plugin dashboards → Gladiator** once while signed in, then set `dashboard.enabled: true` in `plugins/Gladiator/config.yml` and restart. With `dashboard.link-by-license: true` (the default) the plugin links itself using your `license-key`.
+- **Manual token:** on the dashboard's Servers tab, choose **Add a server with a token instead** and paste the token into `dashboard.token`. A token in `config.yml` takes priority over the saved link file.
 
 The tab list includes **Modules** (modules, responses, per-detector switches, ore list) and **Ban wave** (queue, run, schedule, history). Ban wave actions from the website need `dashboard.remote-actions.enabled: true` and `dashboard.remote-actions.punishments: true`; without them the tab is read-only. Staff need the `banwave.view` permission to see it and `banwave.manage` to change it.
 
@@ -180,5 +205,5 @@ A server cannot read a client's camera, so Gladiator uses two server-visible tel
 
 - **Other anti-cheat hooks:** `modules.externalac` in `config.yml` listens for flag events from Vulcan, Matrix, Spartan, AAC, Grim and a few others, without needing their jars at build time. Enough flags from any combination of hooked anti-cheats within the configured window (`flags-required`, `window-seconds`) counts as one Gladiator incident. Add any other anti-cheat with a Bukkit flag event under `extra-hooks`. Not every anti-cheat exposes one publicly — check your server console for a one-line summary of what was found and hooked on startup.
 - **Folia:** `folia-supported: true`. All scheduling, per-player tasks, and punishments run through a Folia-safe scheduler. The web dashboard's live sync is disabled on Folia, since it reads every player across regions; everything else runs as normal. This has not been tested on a live Folia server yet — please report anything odd.
-- **Minecraft 26.x:** servers on 26.1 and newer are accepted. Gladiator is still built against the 1.21.6 API, so test your exact build before relying on it in production.
+- **Minecraft 26.x:** 26.1, 26.2 and 26.3 are supported as of 1.4.1. On 26.3 you need PacketEvents 2.14.0 or newer for packet features. Gladiator is still built against the 1.21.6 API, so test your exact build before relying on it in production.
 - **Obfuscation:** the distributed jar is obfuscated with ProGuard — flattened package structure, confusable renamed symbols, no readable class or method names. This raises the cost of decompiling the jar; it is not a claim that the jar cannot be reverse-engineered.
