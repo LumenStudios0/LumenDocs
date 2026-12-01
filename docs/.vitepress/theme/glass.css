@@ -29,7 +29,7 @@
 }
 
 /* ---- glass cards ---- */
-.dark :is(.lumen-card, .VPCard, .VPFeature, .home-entry-card, .home-step, .home-feature-card, .account-product-card, .website-panel, .ticket-message, .ticket-routing, .website-list > article, .website-list > details, .ticket-cards > article, .customer-destinations > a, .knowledge-launchpad a, .server-workspace, .plugin-card) {
+.dark :is(.lumen-card, .VPCard, .VPFeature, .home-entry-card, .home-step, .home-feature-card, .account-product-card, .website-panel, .customer-destinations > a, .knowledge-launchpad a, .server-workspace, .plugin-card) {
   background: var(--glass-fill);
   border: 1px solid var(--glass-edge);
   backdrop-filter: blur(18px) saturate(170%);
@@ -130,44 +130,4 @@ html:not(.dark) :is(.lumen-card, .VPCard, .home-entry-card, .home-step, .account
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .VPNavBar .wrapper { background: rgb(24 14 42 / 92%); }
   .dark :is(.lumen-card, .VPCard, .home-entry-card, .home-step) { background: rgb(26 18 40 / 92%); }
-}
-
-/* ---- liquid glass ----
-   An earlier pass tried routing backdrop-filter through an SVG feDisplacementMap filter for a
-   true refraction effect. Pulled: that combination renders unpredictably across browsers (GPU-
-   composited backdrop-filter + a referenced SVG filter region can sample backdrop content from
-   the wrong place, which is exactly the torn/bleeding-through look it produced here). The plain
-   blur()+saturate() rules above this comment, plus the specular sheen below, are the stable
-   "glass" look and are what every surface actually uses now. */
-.lumen-liquid-glass-defs { display: none; }
-
-/* A thin, moving specular highlight along the top edge — the bit of a real glass pane that
-   actually catches the light — layered on top of every liquid-glass surface. */
-.VPNavBar .wrapper,
-.lumen-nav-menu-panel,
-.lumen-account-menu,
-.lumen-notification-panel {
-  position: relative;
-  isolation: isolate;
-}
-.VPNavBar .wrapper::before,
-.lumen-nav-menu-panel::before,
-.lumen-account-menu::before,
-.lumen-notification-panel::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 1;
-  background: conic-gradient(from 200deg at 30% -10%, rgb(255 255 255 / 55%), transparent 28%, transparent 72%, rgb(255 255 255 / 20%));
-  mix-blend-mode: overlay;
-  opacity: 0.8;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .lumen-nav-menu-panel::before { animation: lumen-glass-sheen 6s ease-in-out infinite; }
-}
-@keyframes lumen-glass-sheen {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 0.95; }
 }
