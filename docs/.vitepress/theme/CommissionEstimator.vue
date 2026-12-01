@@ -135,35 +135,15 @@ const categories: Category[] = [
   },
 ]
 
-const coreTiers = [
-  {
-    id: 'standard',
-    name: 'Standard core',
-    detail: 'Paper, Bukkit, Spigot, Purpur.',
-    extraPrice: 0,
-    extraDays: 0,
-  },
-  {
-    id: 'extended',
-    name: 'Extended core',
-    detail: 'Standard core, plus Folia.',
-    extraPrice: 3,
-    extraDays: 0.5,
-  },
-  {
-    id: 'full',
-    name: 'Full core',
-    detail: 'Extended core, plus cross-server (proxy) support.',
-    extraPrice: 16,
-    extraDays: 2.5,
-  },
-]
-
 const qty = reactive<Record<string, number>>({})
 const somethingElse = reactive<Record<string, string>>({})
-const coreTier = ref<'standard' | 'extended' | 'full'>('standard')
 const extraDetails = ref('')
 const estimateShown = ref(false)
+const aiExtraPrice = ref(0)
+const aiExtraDays = ref(0)
+const aiNote = ref('')
+const aiReviewing = ref(false)
+const aiReviewError = ref('')
 
 const MAX_QTY = 50
 
@@ -191,9 +171,8 @@ const subtotal = computed(() => {
       total += item.price * (qty[item.id] ?? 0)
     }
   }
-  const tier = coreTiers.find(t => t.id === coreTier.value)!
-  total += tier.extraPrice
   if (total >= 20 && isChecked('papi')) total -= 0.5
+  total += aiExtraPrice.value
   return Math.max(0, total)
 })
 
@@ -213,11 +192,10 @@ const totalDays = computed(() => {
       total += item.days * (qty[item.id] ?? 0)
     }
   }
-  const tier = coreTiers.find(t => t.id === coreTier.value)!
-  total += tier.extraDays
   for (const category of categories) {
     if (somethingElse[category.id]?.trim()) total += 0.5
   }
+  total += aiExtraDays.value
   return total
 })
 
@@ -231,8 +209,62 @@ const timeLabel = computed(() => {
   return `about ${weeks} weeks`
 })
 
-function runEstimate() {
+const assistantEndpoint = import.meta.env.VITE_DOCS_ASSISTANT_ENDPOINT as string | undefined
+
+function getReviewEndpoint() {
+  if (!assistantEndpoint) return ''
+  const url = new URL(assistantEndpoint, window.location.origin)
+  url.pathname = url.pathname.replace(/\/chat\/?$/, '') + '/commissions/estimate-review'
+  url.search = ''
+  return url.toString()
+}
+
+function summarizePicks() {
+  const lines: string[] = []
+  for (const category of categories) {
+    const picked = category.items.filter(item => isChecked(item.id)).map(item => {
+      const q = qty[item.id] ?? 1
+      return q > 1 ? `${item.label} x${q}` : item.label
+    })
+    const extra = somethingElse[category.id]?.trim()
+    if (picked.length) lines.push(`${category.title}: ${picked.join(', ')}`)
+    if (extra) lines.push(`${category.title} (something else): ${extra}`)
+  }
+  return lines.join('\n').slice(0, 2000)
+}
+
+async function runEstimate() {
   estimateShown.value = true
+  aiReviewError.value = ''
+  const details = extraDetails.value.trim()
+  if (!details) {
+    aiExtraPrice.value = 0
+    aiExtraDays.value = 0
+    aiNote.value = ''
+    return
+  }
+  const endpoint = getReviewEndpoint()
+  if (!endpoint) return
+  aiReviewing.value = true
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ details, picks: summarizePicks() }),
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok || !result) throw new Error('unavailable')
+    aiExtraPrice.value = Math.max(0, Number(result.extra_price) || 0)
+    aiExtraDays.value = Math.max(0, Number(result.extra_days) || 0)
+    aiNote.value = typeof result.note === 'string' ? result.note : ''
+  } catch {
+    aiExtraPrice.value = 0
+    aiExtraDays.value = 0
+    aiNote.value = ''
+    aiReviewError.value = "Couldn't get an automatic read on your extra details — staff will review them by hand."
+  } finally {
+    aiReviewing.value = false
+  }
 }
 
 const { ready, checking, connectionMessage, checkConnection } = useCommunityService()
@@ -263,10 +295,13 @@ function buildSummary() {
       if (extra) lines.push(`  - Something else: ${extra}`)
     }
   }
-  const tier = coreTiers.find(t => t.id === coreTier.value)!
-  lines.push(`Core tier: ${tier.name} (${tier.detail})`)
   lines.push('')
   lines.push(`Estimated subtotal: $${subtotal.value.toFixed(2)}`)
+  if (aiExtraPrice.value > 0 || aiExtraDays.value > 0) {
+    lines.push(`AI review of extra details: +$${aiExtraPrice.value.toFixed(2)}, +${aiExtraDays.value} day(s)${aiNote.value ? ` — ${aiNote.value}` : ''}`)
+  } else if (aiNote.value) {
+    lines.push(`AI review of extra details: ${aiNote.value}`)
+  }
   if (discountRate.value > 0) lines.push(`Volume discount applied: ${Math.round(discountRate.value * 100)}% off`)
   lines.push(`Estimated total: $${finalPrice.value.toFixed(2)}`)
   lines.push(`Estimated turnaround: ${timeLabel.value}`)
@@ -361,20 +396,6 @@ async function requestCommission() {
         </label>
       </article>
 
-      <article class="estimator-zone estimator-zone-tiers">
-        <header class="estimator-zone-head">
-          <h3>Server core tier</h3>
-          <p>How much platform compatibility the build should carry.</p>
-        </header>
-        <div class="estimator-tiers">
-          <label v-for="tier in coreTiers" :key="tier.id" class="estimator-tier" :class="{ 'is-active': coreTier === tier.id }">
-            <input v-model="coreTier" type="radio" :value="tier.id" name="core-tier">
-            <span class="estimator-tier-name">{{ tier.name }}</span>
-            <span class="estimator-tier-detail">{{ tier.detail }}</span>
-            <span class="estimator-tier-price">{{ tier.extraPrice > 0 ? `+$${tier.extraPrice}` : 'Included' }}</span>
-          </label>
-        </div>
-      </article>
     </div>
 
     <div class="estimator-details">
@@ -391,7 +412,9 @@ async function requestCommission() {
     </div>
 
     <div class="estimator-action">
-      <button type="button" class="estimator-estimate-btn" @click="runEstimate">Estimate price and time</button>
+      <button type="button" class="estimator-estimate-btn" :disabled="aiReviewing" @click="runEstimate">
+        {{ aiReviewing ? 'Reviewing your details…' : 'Estimate price and time' }}
+      </button>
     </div>
 
     <transition name="estimator-reveal">
@@ -400,6 +423,12 @@ async function requestCommission() {
           <span>Subtotal</span>
           <strong>${{ subtotal.toFixed(2) }}</strong>
         </div>
+        <div v-if="aiExtraPrice > 0 || aiExtraDays > 0" class="estimator-result-row estimator-result-ai">
+          <span>AI review of your extra details</span>
+          <strong>+${{ aiExtraPrice.toFixed(2) }}, +{{ aiExtraDays }} day(s)</strong>
+        </div>
+        <p v-if="aiNote" class="estimator-ai-note">{{ aiNote }}</p>
+        <p v-if="aiReviewError" class="estimator-ai-note estimator-error">{{ aiReviewError }}</p>
         <div v-if="discountRate > 0" class="estimator-result-row estimator-result-discount">
           <span>Volume discount ({{ Math.round(discountRate * 100) }}% off)</span>
           <strong>-${{ (subtotal * discountRate).toFixed(2) }}</strong>
@@ -414,6 +443,7 @@ async function requestCommission() {
         </div>
         <p class="estimator-fine-print">
           Spend $20+ for 10% off, $50+ for 20% off, or $100+ for 30% off — applied automatically above.
+          Anything typed in "Any extra details?" gets a quick automatic read for scope beyond the checklist before this total is shown.
           This is an estimate; staff confirm the final price and timeline after reviewing your request.
         </p>
 
@@ -654,62 +684,6 @@ async function requestCommission() {
   color: inherit;
 }
 
-.estimator-zone-tiers {
-  background: linear-gradient(160deg, var(--vp-c-brand-soft), transparent 70%);
-}
-
-.estimator-tiers {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.estimator-tier {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  border: 1.5px solid var(--lumen-card-border);
-  border-radius: 10px;
-  padding: 10px 12px;
-  cursor: pointer;
-  transition: all var(--lumen-duration-fast) var(--lumen-easing-ease);
-}
-
-.estimator-tier.is-active {
-  border-color: var(--vp-c-brand-1);
-  background: var(--vp-c-brand-soft);
-}
-
-.estimator-tier input {
-  position: absolute;
-  opacity: 0;
-}
-
-.estimator-tier-name {
-  font-weight: 600;
-  font-size: 0.88rem;
-  grid-column: 1;
-  grid-row: 1;
-}
-
-.estimator-tier-detail {
-  font-size: 0.76rem;
-  color: var(--lumen-card-muted);
-  grid-column: 1;
-  grid-row: 2;
-}
-
-.estimator-tier-price {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--lumen-card-kicker);
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-}
-
 .estimator-details label {
   display: flex;
   flex-direction: column;
@@ -760,6 +734,12 @@ async function requestCommission() {
   transform: translateY(-1px);
 }
 
+.estimator-estimate-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+  transform: none;
+}
+
 .estimator-reveal-enter-active {
   transition: all var(--lumen-duration-slow) var(--lumen-easing-smooth);
 }
@@ -788,6 +768,16 @@ async function requestCommission() {
 
 .estimator-result-discount strong {
   color: #2e9f5b;
+}
+
+.estimator-result-ai strong {
+  color: var(--lumen-card-kicker);
+}
+
+.estimator-ai-note {
+  font-size: 0.78rem;
+  color: var(--lumen-card-muted);
+  margin: -2px 0 0;
 }
 
 .estimator-result-total {

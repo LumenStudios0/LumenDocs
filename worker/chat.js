@@ -1,7 +1,7 @@
 import { handleCommunity, runCommunityChecks } from './community.js'
 import { handlePluginDashboard, cleanupPluginDashboard } from './plugin-dashboard.js'
 import { adminPermission, getAdminRole, getStaffMembers, hasPermission, higherStaffRecipients, rememberMember, resolveAccess, websiteAdminApi } from './access-control.js'
-import { publicAssistant, cleanupAssistant } from './assistant.js'
+import { publicAssistant, cleanupAssistant, reviewCommissionDetails } from './assistant.js'
 import { claimDiscordPurchases, submitBuiltByBitClaim } from './builtbybit.js'
 import { handleProductTools } from './product-tools.js'
 import { staffAssistant } from './staff-assistant.js'
@@ -1144,6 +1144,7 @@ export default {
       path !== '/bug-report' &&
       path !== '/reports' &&
       path !== '/dinosaur-discoveries' &&
+      path !== '/commissions/estimate-review' &&
       !path.startsWith('/community') &&
       !path.startsWith('/studio/') &&
       !path.startsWith('/plugin/') &&
@@ -1301,6 +1302,15 @@ export default {
         return respond({ error: 'Method not allowed' }, 405, origin)
       }
       return dinosaurDiscoveries(request, env, origin)
+    }
+
+    if (path === '/commissions/estimate-review') {
+      if (request.method !== 'POST') return respond({ error: 'Method not allowed' }, 405, origin)
+      try { return await reviewCommissionDetails(request, env, origin, { respond }) }
+      catch (error) {
+        console.error('Commission review request failed:', error instanceof Error ? error.message : 'Unknown error')
+        return respond({ extra_price: 0, extra_days: 0, note: 'Automatic review is temporarily unavailable; staff will review this by hand.' }, 200, origin)
+      }
     }
 
     if (request.method !== 'POST') {
