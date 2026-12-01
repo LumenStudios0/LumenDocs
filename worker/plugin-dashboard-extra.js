@@ -3,12 +3,16 @@
 export const PERMISSIONS = [
   'map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage',
   'inventory.view', 'inventory.edit', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view', 'modules.edit', 'banwave.view', 'banwave.manage', 'command.run',
+  'perf.view', 'perf.manage',
 ]
-export const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'analytics.view', 'reports.view']
+export const STAFF_PERMISSIONS = ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'analytics.view', 'reports.view', 'perf.view']
+const DASHBOARD_PLUGIN_NAMES = { gladiator: 'Gladiator', centurion: 'Centurion' }
+const LINK_COMMANDS = { gladiator: '/gladiator link dashboard', centurion: '/ct link' }
+const ownsAnyDashboard = plugins => Object.keys(DASHBOARD_PLUGIN_NAMES).some(id => plugins.has(id))
 export const PRESET_ROLES = [
-  { id: 'preset:viewer', name: 'Viewer', perms: ['map.view', 'alerts.view'] },
-  { id: 'preset:moderator', name: 'Moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'players.kick', 'players.message', 'players.mute'] },
-  { id: 'preset:senior', name: 'Senior moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'inventory.view', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view', 'banwave.view'] },
+  { id: 'preset:viewer', name: 'Viewer', perms: ['map.view', 'alerts.view', 'perf.view'] },
+  { id: 'preset:moderator', name: 'Moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'players.kick', 'players.message', 'players.mute', 'perf.view'] },
+  { id: 'preset:senior', name: 'Senior moderator', perms: ['map.view', 'follow.view', 'alerts.view', 'incidents.view', 'ai.use', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage', 'inventory.view', 'players.kick', 'players.message', 'players.mute', 'players.ban', 'players.spectate', 'modules.view', 'banwave.view', 'perf.view', 'perf.manage'] },
   { id: 'preset:admin', name: 'Admin', perms: PERMISSIONS.filter(perm => perm !== 'command.run') },
 ]
 export const EXTRA_COMMAND_PERMS = {
@@ -51,7 +55,7 @@ export { roleExists }
 
 // Owner-level routes that are not tied to one server: /roles, /mclink
 export async function ownerRoutes(request, env, auth, parts, send) {
-  const isOwner = auth.plugins.has('gladiator') || auth.staff
+  const isOwner = ownsAnyDashboard(auth.plugins) || auth.staff
   if (parts[1] === 'mclink') {
     if (request.method === 'GET') {
       const row = await env.COMMUNITY_DB.prepare('SELECT mc_name FROM pd_mclinks WHERE member_id = ?').bind(auth.user.id).first()
@@ -410,7 +414,7 @@ export async function ensureOwnerKey(env, userId) {
   }
 }
 
-export async function linkRoute(request, env, origin, deps, ownedPluginIds) {
+export async function linkRoute(request, env, origin, deps, ownedPluginIds, pluginId = 'gladiator') {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
   if (env.ADMIN_READ_LIMITER && !(await env.ADMIN_READ_LIMITER.limit({ key: `pd-link:${request.headers.get('CF-Connecting-IP') || 'x'}` })).success) {
@@ -426,29 +430,29 @@ export async function linkRoute(request, env, origin, deps, ownedPluginIds) {
   const owner = await env.COMMUNITY_DB.prepare('SELECT owner_id FROM pd_owner_keys WHERE key_hash = ?').bind(await sha256Hex(key)).first()
   if (!owner) return send({ error: 'This license is not linked to a dashboard yet. Open Plugin dashboards on lumenstudio.fyi once, then restart the server.' }, 404)
   const owned = await ownedPluginIds(env, owner.owner_id).catch(() => new Set())
-  if (!owned.has('gladiator')) return send({ error: 'This license does not include Gladiator.' }, 403)
-  const issued = await issueServerToken(env, owner.owner_id, fingerprint, str(body.value?.name, 40).trim())
+  if (!owned.has(pluginId)) return send({ error: `This license does not include ${DASHBOARD_PLUGIN_NAMES[pluginId]}.` }, 403)
+  const issued = await issueServerToken(env, owner.owner_id, fingerprint, str(body.value?.name, 40).trim(), pluginId)
   if (issued.error) return send({ error: issued.error }, issued.status)
   return send({ token: issued.token, serverId: issued.serverId, name: issued.name }, issued.created ? 201 : 200)
 }
 
 // Reuses this install's dashboard entry (matched by fingerprint, or an unused manually created one) or makes a
 // new one, and gives it a fresh token. Shared by link-by-license and /gladiator link dashboard.
-async function issueServerToken(env, ownerId, fingerprint, requestedName) {
+async function issueServerToken(env, ownerId, fingerprint, requestedName, pluginId = 'gladiator') {
   const token = newToken()
   const hash = await sha256Hex(token)
   const name = requestedName || 'My server'
-  let server = await env.COMMUNITY_DB.prepare("SELECT id, name FROM pd_servers WHERE owner_id = ? AND plugin_id = 'gladiator' AND link_id = ? AND revoked = 0").bind(ownerId, fingerprint).first()
-  if (!server) server = await env.COMMUNITY_DB.prepare("SELECT id, name FROM pd_servers WHERE owner_id = ? AND plugin_id = 'gladiator' AND link_id = '' AND last_seen_at = 0 AND revoked = 0 ORDER BY created_at LIMIT 1").bind(ownerId).first()
+  let server = await env.COMMUNITY_DB.prepare('SELECT id, name FROM pd_servers WHERE owner_id = ? AND plugin_id = ? AND link_id = ? AND revoked = 0').bind(ownerId, pluginId, fingerprint).first()
+  if (!server) server = await env.COMMUNITY_DB.prepare("SELECT id, name FROM pd_servers WHERE owner_id = ? AND plugin_id = ? AND link_id = '' AND last_seen_at = 0 AND revoked = 0 ORDER BY created_at LIMIT 1").bind(ownerId, pluginId).first()
   if (server) {
     await env.COMMUNITY_DB.prepare('UPDATE pd_servers SET token_hash = ?, token_hint = ?, link_id = ? WHERE id = ?').bind(hash, token.slice(-4), fingerprint, server.id).run()
     return { token, serverId: server.id, name: server.name, created: false }
   }
-  const count = await env.COMMUNITY_DB.prepare("SELECT COUNT(*) AS n FROM pd_servers WHERE owner_id = ? AND plugin_id = 'gladiator' AND revoked = 0").bind(ownerId).first()
+  const count = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_servers WHERE owner_id = ? AND plugin_id = ? AND revoked = 0').bind(ownerId, pluginId).first()
   if (count.n >= MAX_SERVERS) return { error: `This license already has ${MAX_SERVERS} connected servers. Remove one on the dashboard first.`, status: 409 }
   const id = crypto.randomUUID()
-  await env.COMMUNITY_DB.prepare("INSERT INTO pd_servers(id, owner_id, plugin_id, name, token_hash, token_hint, created_at, link_id) VALUES (?,?,'gladiator',?,?,?,?,?)")
-    .bind(id, ownerId, name, hash, token.slice(-4), Date.now(), fingerprint).run()
+  await env.COMMUNITY_DB.prepare('INSERT INTO pd_servers(id, owner_id, plugin_id, name, token_hash, token_hint, created_at, link_id) VALUES (?,?,?,?,?,?,?,?)')
+    .bind(id, ownerId, pluginId, name, hash, token.slice(-4), Date.now(), fingerprint).run()
   return { token, serverId: id, name, created: true }
 }
 
@@ -465,7 +469,7 @@ function newLinkCode() {
 const normalizeLinkCode = value => (typeof value === 'string' ? value.trim().toUpperCase() : '')
 
 // Called by the plugin (no website session): /plugin/gladiator/link-code/start and /poll
-export async function linkCodeRoute(request, env, origin, path, deps) {
+export async function linkCodeRoute(request, env, origin, path, deps, pluginId = 'gladiator') {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
   const body = await readJson(request, 1000)
@@ -484,21 +488,21 @@ export async function linkCodeRoute(request, env, origin, path, deps) {
     for (let attempt = 0; attempt < 5 && !code; attempt++) {
       const candidate = newLinkCode()
       const inserted = await env.COMMUNITY_DB.prepare(
-        'INSERT OR IGNORE INTO pd_link_codes(code, poll_hash, server_fingerprint, server_name, created_at, expires_at) VALUES (?,?,?,?,?,?)',
-      ).bind(candidate, await sha256Hex(pollSecret), fingerprint, name, now, now + LINK_CODE_TTL).run()
+        'INSERT OR IGNORE INTO pd_link_codes(code, poll_hash, server_fingerprint, server_name, created_at, expires_at, plugin_id) VALUES (?,?,?,?,?,?,?)',
+      ).bind(candidate, await sha256Hex(pollSecret), fingerprint, name, now, now + LINK_CODE_TTL, pluginId).run()
       if (inserted.meta?.changes) code = candidate
     }
     if (!code) return send({ error: 'Could not create a link code. Try again.' }, 503)
     const site = (env.ALLOWED_ORIGIN || 'https://lumenstudio.fyi').replace(/\/$/, '')
-    return send({ code, pollSecret, url: `${site}/account/plugin-dashboards/link?code=${code}`, expiresIn: LINK_CODE_TTL / 1000 }, 201)
+    return send({ code, pollSecret, url: `${site}/account/plugin-dashboards/link?code=${code}${pluginId === 'gladiator' ? '' : `&p=${pluginId}`}`, expiresIn: LINK_CODE_TTL / 1000 }, 201)
   }
 
   if (path.endsWith('/poll')) {
     const code = normalizeLinkCode(body.value?.code)
     const secret = body.value?.pollSecret
     if (!LINK_CODE.test(code) || typeof secret !== 'string' || secret.length > 100) return send({ status: 'invalid', error: 'Invalid link code.' }, 400)
-    const row = await env.COMMUNITY_DB.prepare('SELECT poll_hash, expires_at, token, owner_name, server_id FROM pd_link_codes WHERE code = ?').bind(code).first()
-    if (!row || row.poll_hash !== await sha256Hex(secret)) return send({ status: 'invalid', error: 'Invalid link code.' }, 404)
+    const row = await env.COMMUNITY_DB.prepare('SELECT poll_hash, expires_at, token, owner_name, server_id, plugin_id FROM pd_link_codes WHERE code = ?').bind(code).first()
+    if (!row || row.plugin_id !== pluginId || row.poll_hash !== await sha256Hex(secret)) return send({ status: 'invalid', error: 'Invalid link code.' }, 404)
     if (row.token) {
       // Hand the token over exactly once.
       await env.COMMUNITY_DB.prepare('DELETE FROM pd_link_codes WHERE code = ?').bind(code).run()
@@ -528,30 +532,33 @@ export async function linkCodeClaimRoute(request, env, origin, deps, ownedPlugin
     return send({ error: 'Method not allowed' }, 405)
   }
   if (!LINK_CODE.test(code)) return send({ error: 'That link code is not valid.' }, 400)
-  const row = await env.COMMUNITY_DB.prepare('SELECT server_name, server_fingerprint, expires_at, claimed_by FROM pd_link_codes WHERE code = ?').bind(code).first()
-  if (!row) return send({ error: 'That link was not found. It may have been used already — run /gladiator link dashboard again.' }, 404)
+  const row = await env.COMMUNITY_DB.prepare('SELECT server_name, server_fingerprint, expires_at, claimed_by, plugin_id FROM pd_link_codes WHERE code = ?').bind(code).first()
+  if (!row) return send({ error: 'That link was not found. It may have been used already — run the link command on your server again.' }, 404)
+  const pluginId = row.plugin_id || 'gladiator'
+  const pluginName = DASHBOARD_PLUGIN_NAMES[pluginId] || 'Gladiator'
+  const again = `Run ${LINK_COMMANDS[pluginId] || LINK_COMMANDS.gladiator} again`
   if (row.claimed_by) {
     return row.claimed_by === user.id
-      ? send({ code, serverName: row.server_name, linked: true })
+      ? send({ code, serverName: row.server_name, linked: true, pluginId })
       : send({ error: 'That link was already used by another account.' }, 409)
   }
-  if (row.expires_at < now) return send({ error: 'That link expired. Run /gladiator link dashboard again for a new one.' }, 410)
-  if (request.method === 'GET') return send({ code, serverName: row.server_name, expiresAt: row.expires_at, linked: false })
+  if (row.expires_at < now) return send({ error: `That link expired. ${again} for a new one.` }, 410)
+  if (request.method === 'GET') return send({ code, serverName: row.server_name, expiresAt: row.expires_at, linked: false, pluginId })
 
   if (env.ADMIN_READ_LIMITER && !(await env.ADMIN_READ_LIMITER.limit({ key: `pd-linkclaim:${user.id}` })).success) {
     return send({ error: 'Too many attempts. Wait a minute.' }, 429)
   }
   const owned = await ownedPluginIds(env, user.id).catch(() => null)
   if (!owned) return send({ error: 'Your license could not be checked right now. Try again in a minute.' }, 503)
-  if (!owned.has('gladiator')) return send({ error: 'You need an active Gladiator license on this account to link a server.' }, 403)
-  const issued = await issueServerToken(env, user.id, row.server_fingerprint, row.server_name)
+  if (!owned.has(pluginId)) return send({ error: `You need an active ${pluginName} license on this account to link a server.` }, 403)
+  const issued = await issueServerToken(env, user.id, row.server_fingerprint, row.server_name, pluginId)
   if (issued.error) return send({ error: issued.error }, issued.status)
   const ownerName = str(user.globalName || user.username, 40) || 'your account'
   const claimed = await env.COMMUNITY_DB.prepare(
     'UPDATE pd_link_codes SET claimed_by = ?, owner_name = ?, server_id = ?, token = ? WHERE code = ? AND claimed_by IS NULL AND expires_at >= ?',
   ).bind(user.id, ownerName, issued.serverId, issued.token, code, now).run()
-  if (!claimed.meta?.changes) return send({ error: 'That link was just used or expired. Run /gladiator link dashboard again.' }, 409)
-  return send({ code, serverName: row.server_name, linked: true, serverId: issued.serverId })
+  if (!claimed.meta?.changes) return send({ error: `That link was just used or expired. ${again}.` }, 409)
+  return send({ code, serverName: row.server_name, linked: true, serverId: issued.serverId, pluginId })
 }
 
 // ---- cleanup / auto-revoke -----------------------------------------------------------------------------
@@ -570,6 +577,6 @@ export async function cleanupExtra(env, ownedPluginIds) {
   const owners = (await env.COMMUNITY_DB.prepare('SELECT DISTINCT owner_id FROM pd_trusted LIMIT 25').all()).results || []
   for (const owner of owners) {
     const plugins = await ownedPluginIds(env, owner.owner_id).catch(() => null)
-    if (plugins && !plugins.has('gladiator')) await env.COMMUNITY_DB.prepare('DELETE FROM pd_trusted WHERE owner_id = ?').bind(owner.owner_id).run()
+    if (plugins && !ownsAnyDashboard(plugins)) await env.COMMUNITY_DB.prepare('DELETE FROM pd_trusted WHERE owner_id = ?').bind(owner.owner_id).run()
   }
 }

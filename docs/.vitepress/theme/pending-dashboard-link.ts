@@ -1,4 +1,4 @@
-// /gladiator link dashboard: if someone opens the link while signed out, the code is remembered here.
+// /gladiator link dashboard and /ct link: if someone opens the link while signed out, the code is remembered here.
 // Discord sign-in always lands on the home page, so the theme sends them back to finish linking.
 export const PENDING_DASHBOARD_LINK_KEY = 'lumen-pending-dashboard-link'
 const MAX_AGE_MS = 10 * 60000
@@ -14,7 +14,7 @@ export function pendingDashboardLinkPath(): string {
       localStorage.removeItem(PENDING_DASHBOARD_LINK_KEY)
       return ''
     }
-    return `/account/plugin-dashboards/link?code=${pending.code}`
+    return `/account/plugin-dashboards/link?code=${pending.code}${pending.plugin === 'centurion' ? '&p=centurion' : ''}`
   } catch {
     return ''
   }

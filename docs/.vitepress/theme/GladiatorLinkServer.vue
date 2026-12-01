@@ -1,30 +1,35 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { brandFor } from './dashboard-brand'
 import { accountRequest } from './licensing-api'
 import { getDiscordSession } from './discord-session'
 import { PENDING_DASHBOARD_LINK_KEY } from './pending-dashboard-link'
 
-type LinkInfo = { code: string; serverName: string; expiresAt?: number; linked: boolean }
+type LinkInfo = { code: string; serverName: string; expiresAt?: number; linked: boolean; pluginId?: string }
 
 const code = ref('')
 const info = ref<LinkInfo | null>(null)
 const state = ref<'loading' | 'signin' | 'ready' | 'linking' | 'linked' | 'error'>('loading')
 const error = ref('')
+const pluginHint = ref('')
+const brand = computed(() => brandFor(info.value?.pluginId || pluginHint.value))
 
 function readSession() {
   try { return getDiscordSession() } catch { return '' }
 }
 
 onMounted(async () => {
-  code.value = (new URLSearchParams(window.location.search).get('code') || '').trim().toUpperCase()
+  const params = new URLSearchParams(window.location.search)
+  code.value = (params.get('code') || '').trim().toUpperCase()
+  pluginHint.value = params.get('p') === 'centurion' ? 'centurion' : 'gladiator'
   if (!/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(code.value)) {
     state.value = 'error'
-    error.value = 'This link is missing its code. Run /gladiator link dashboard on your server and click the new link.'
+    error.value = `This link is missing its code. Run ${brand.value.linkCommand} on your server and click the new link.`
     return
   }
   if (!readSession()) {
     // Discord sign-in always returns to the home page; remember the code so the site brings you back here.
-    try { localStorage.setItem(PENDING_DASHBOARD_LINK_KEY, JSON.stringify({ code: code.value, at: Date.now() })) } catch {}
+    try { localStorage.setItem(PENDING_DASHBOARD_LINK_KEY, JSON.stringify({ code: code.value, plugin: pluginHint.value, at: Date.now() })) } catch {}
     state.value = 'signin'
     return
   }
@@ -56,7 +61,7 @@ async function confirmLink() {
 <template>
   <section class="gls">
     <div class="gls-card">
-      <p class="gls-kicker">Gladiator · link a server</p>
+      <p class="gls-kicker">{{ brand.name }} · link a server</p>
 
       <template v-if="state === 'loading'">
         <h2>Checking your link…</h2>
@@ -64,15 +69,15 @@ async function confirmLink() {
 
       <template v-else-if="state === 'signin'">
         <h2>Sign in to link your server</h2>
-        <p>Sign in with the Discord account that owns your Gladiator license. You'll come straight back here to finish.</p>
+        <p>Sign in with the Discord account that owns your {{ brand.name }} license. You'll come straight back here to finish.</p>
         <a class="gls-button" href="/login">Sign in with Discord</a>
         <p class="gls-code">Code <strong>{{ code }}</strong></p>
       </template>
 
       <template v-else-if="state === 'ready' && info">
         <h2>Link <span class="gls-server">{{ info.serverName }}</span> to your dashboard?</h2>
-        <p>This server will start sending live data to your Gladiator dashboard. Only confirm if you just ran
-          <code>/gladiator link dashboard</code> on it.</p>
+        <p>This server will start sending live data to your {{ brand.name }} dashboard. Only confirm if you just ran
+          <code>{{ brand.linkCommand }}</code> on it.</p>
         <button class="gls-button" type="button" @click="confirmLink">Link this server</button>
         <p class="gls-code">Code <strong>{{ info.code }}</strong> · must match the one in your server console</p>
       </template>
@@ -85,7 +90,7 @@ async function confirmLink() {
         <h2>Server linked</h2>
         <p><strong>{{ info?.serverName || 'Your server' }}</strong> connects on its own within a few seconds — no restart needed.
           You'll see a confirmation in game.</p>
-        <a class="gls-button" href="/account/plugin-dashboards/gladiator">Open Gladiator dashboard</a>
+        <a class="gls-button" :href="brand.page">Open {{ brand.name }} dashboard</a>
       </template>
 
       <template v-else>

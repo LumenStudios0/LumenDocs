@@ -27,7 +27,7 @@ onMounted(async () => {
         v-for="plugin in plugins"
         :key="plugin.id"
         class="pdh-card"
-        :class="{ locked: !plugin.owned }"
+        :class="[`pdh-${plugin.id}`, { locked: !plugin.owned }]"
         :href="plugin.owned ? `/account/plugin-dashboards/${plugin.id}` : undefined"
       >
         <h2>{{ plugin.name }}</h2>
@@ -47,6 +47,10 @@ a.pdh-card:hover { border-color: var(--vp-c-brand-1); transform: translateY(-2px
 .pdh-badge { padding: 4px 10px; border-radius: 999px; background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); font-size: 11px; font-weight: 600; letter-spacing: .06em; }
 .pdh-card.locked { filter: grayscale(1); opacity: .55; cursor: not-allowed; }
 .pdh-card.locked .pdh-badge { background: rgb(148 163 184 / 20%); color: var(--vp-c-text-3); }
+.pdh-centurion { border-color: rgb(212 160 23 / 45%); background: linear-gradient(135deg, rgb(155 17 30 / 28%), rgb(20 6 8 / 70%)); }
+.pdh-centurion h2 { color: #d4a017; }
+.pdh-centurion .pdh-badge { background: rgb(200 16 46 / 22%); color: #f3cf6b; }
+a.pdh-centurion:hover { border-color: #d4a017; box-shadow: 0 0 22px rgb(200 16 46 / 30%); }
 .pdh-error { color: var(--vp-c-danger-1); }
 .pdh-muted { color: var(--vp-c-text-3); }
 </style>

@@ -184,6 +184,7 @@ export default defineConfig({
         {
           text: 'Product guides',
           items: [
+            { text: 'Centurion', link: '/products/centurion' },
             { text: 'Gladiator', link: '/products/gladiator' },
             { text: 'LumenAuction', link: '/products/lumen-auction' },
             { text: 'LumenBounty', link: '/products/lumen-bounty' },

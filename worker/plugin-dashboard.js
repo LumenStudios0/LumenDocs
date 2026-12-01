@@ -15,12 +15,18 @@ import {
   PERMISSIONS, STAFF_PERMISSIONS as EXTRA_STAFF_PERMISSIONS, EXTRA_COMMAND_PERMS, ownerRoutes, serverExtraRoutes, overviewFor,
   syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, linkCodeRoute, linkCodeClaimRoute, cleanupExtra,
 } from './plugin-dashboard-extra.js'
+import { centurionRoutes, cleanupCenturion, perfStatements } from './plugin-dashboard-centurion.js'
 
 export const DASHBOARD_PLUGINS = [
   { id: 'gladiator', name: 'Gladiator', ready: true, blurb: 'Live anti-cheat monitoring, map, follow cam and incident replays.' },
+  { id: 'centurion', name: 'Centurion', ready: true, blurb: 'Live MSPT, lag shield, memory and chunk pre-generation, plus built-in security.' },
   { id: 'sentinel', name: 'Sentinel', ready: false, blurb: 'Coming soon.' },
 ]
 const PLUGIN_IDS = new Set(DASHBOARD_PLUGINS.map(plugin => plugin.id))
+const READY_IDS = new Set(DASHBOARD_PLUGINS.filter(plugin => plugin.ready).map(plugin => plugin.id))
+const PLUGIN_NAMES = Object.fromEntries(DASHBOARD_PLUGINS.map(plugin => [plugin.id, plugin.name]))
+// Owning any dashboard plugin makes you a dashboard owner (roles, trusted users and staff links are per account).
+export const ownsDashboard = plugins => [...READY_IDS].some(id => plugins.has(id))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_SYNC_BYTES = 262144
@@ -225,7 +231,7 @@ function cleanInventories(value) {
   return out
 }
 
-export async function pluginSync(request, env, origin, deps) {
+export async function pluginSync(request, env, origin, deps, pluginId = 'gladiator') {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
   const authorization = request.headers.get('Authorization') || ''
@@ -233,6 +239,7 @@ export async function pluginSync(request, env, origin, deps) {
   if (!/^gld_[A-Za-z0-9_-]{40,64}$/.test(token)) return send({ error: 'A dashboard token is required.' }, 401)
   const server = await env.COMMUNITY_DB.prepare('SELECT * FROM pd_servers WHERE token_hash = ? AND revoked = 0').bind(await sha256Hex(token)).first()
   if (!server) return send({ error: 'This dashboard token is invalid or was revoked.' }, 401)
+  if (server.plugin_id !== pluginId) return send({ error: `This token belongs to a ${PLUGIN_NAMES[server.plugin_id] || 'different'} dashboard.` }, 401)
   if (env.ADMIN_READ_LIMITER && !(await env.ADMIN_READ_LIMITER.limit({ key: `pd-sync:${server.id}` })).success) {
     return send({ error: 'Slow down: sync rate exceeded.' }, 429)
   }
@@ -303,6 +310,7 @@ export async function pluginSync(request, env, origin, deps) {
   statements.push(...moduleStatements(env, server, now, data.modules))
   statements.push(...banwaveStatements(env, server, now, data.banwave))
   statements.push(...syncStatements(env, server, now, players, info, info.tps == null ? null : round(num(info.tps, 0, 40), 2)))
+  if (pluginId === 'centurion') statements.push(...perfStatements(env, server, now, data.perf))
   await env.COMMUNITY_DB.batch(statements)
   const pending = (await env.COMMUNITY_DB.prepare(
     `SELECT id, kind, payload FROM pd_commands WHERE server_id = ? AND status = 'pending' AND created_at > ? ORDER BY created_at LIMIT 10`,
@@ -407,15 +415,15 @@ export async function pluginDashboard(request, env, origin, path, deps) {
 
   if (parts.length === 0 || (parts.length === 1 && parts[0] === 'me')) {
     if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
-    if (auth.plugins.has('gladiator')) await ensureOwnerKey(env, auth.user.id)
+    if (ownsDashboard(auth.plugins)) await ensureOwnerKey(env, auth.user.id)
     return send({
       plugins: DASHBOARD_PLUGINS.map(plugin => ({ ...plugin, owned: plugin.ready && (auth.staff || auth.plugins.has(plugin.id) || auth.trusted.size > 0) })),
     })
   }
 
   const pluginId = parts[0]
-  if (!PLUGIN_IDS.has(pluginId) || pluginId !== 'gladiator') return send({ error: 'This dashboard is not available yet.' }, 404)
-  if (!auth.staff && !auth.plugins.has(pluginId) && auth.trusted.size === 0) return send({ error: 'You need an active Gladiator license to open this dashboard.' }, 403)
+  if (!READY_IDS.has(pluginId)) return send({ error: 'This dashboard is not available yet.' }, 404)
+  if (!auth.staff && !auth.plugins.has(pluginId) && auth.trusted.size === 0) return send({ error: `You need an active ${PLUGIN_NAMES[pluginId]} license to open this dashboard.` }, 403)
 
   const owner = await ownerRoutes(request, env, auth, parts, send)
   if (owner) return owner
@@ -434,7 +442,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   // /gladiator/servers
   if (parts.length === 2) {
     if (request.method === 'GET') {
-      if (auth.plugins.has(pluginId)) await ensureOwnerKey(env, auth.user.id)
+      if (ownsDashboard(auth.plugins)) await ensureOwnerKey(env, auth.user.id)
       const owners = [auth.user.id, ...auth.trusted.keys()]
       const rows = (await env.COMMUNITY_DB.prepare(
         `SELECT id FROM pd_servers WHERE owner_id IN (${owners.map(() => '?').join(',')}) AND plugin_id = ? AND revoked = 0 ORDER BY created_at`,
@@ -605,6 +613,8 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   if (modulesRoute) return modulesRoute
   const banwaveRoute = await banwaveRoutes({ request, env, auth, row, parts, send, readJson })
   if (banwaveRoute) return banwaveRoute
+  const centurion = await centurionRoutes({ request, env, auth, row, parts, send, readJson })
+  if (centurion) return centurion
   const extra = await serverExtraRoutes({ request, env, auth, row, parts, send })
   if (extra) return extra
 
@@ -632,7 +642,7 @@ function parseCommand(value) {
 }
 
 async function handleTrusted(request, env, auth, parts, send) {
-  if (!auth.plugins.has('gladiator') && !auth.staff) return send({ error: 'Only license owners can manage trusted users.' }, 403)
+  if (!ownsDashboard(auth.plugins) && !auth.staff) return send({ error: 'Only license owners can manage trusted users.' }, 403)
   const memberId = parts[2]
   if (!memberId) {
     if (request.method === 'GET') {
@@ -696,15 +706,20 @@ async function handleTrusted(request, env, auth, parts, send) {
 }
 
 export async function handlePluginDashboard(request, env, origin, path, deps) {
-  if (path.startsWith('/plugin/gladiator/sync')) return pluginSync(request, env, origin, deps)
-  if (path.startsWith('/plugin/gladiator/link-code/')) return linkCodeRoute(request, env, origin, path, deps)
-  if (path.startsWith('/plugin/gladiator/link')) return linkRoute(request, env, origin, deps, ownedPluginIds)
+  const plugin = /^\/plugin\/(gladiator|centurion)\//.exec(path)?.[1]
+  if (plugin) {
+    const rest = path.slice(`/plugin/${plugin}`.length)
+    if (rest.startsWith('/sync')) return pluginSync(request, env, origin, deps, plugin)
+    if (rest.startsWith('/link-code/')) return linkCodeRoute(request, env, origin, path, deps, plugin)
+    if (rest.startsWith('/link')) return linkRoute(request, env, origin, deps, ownedPluginIds, plugin)
+  }
   if (path === '/plugin-dashboard/link-code') return linkCodeClaimRoute(request, env, origin, deps, ownedPluginIds)
   return pluginDashboard(request, env, origin, path, deps)
 }
 
 export async function cleanupPluginDashboard(env) {
   if (!env.COMMUNITY_DB) return
+  await cleanupCenturion(env).catch(error => console.error('Centurion cleanup failed:', error instanceof Error ? error.name : 'Unknown error'))
   await cleanupExtra(env, ownedPluginIds).catch(error => console.error('Dashboard extra cleanup failed:', error instanceof Error ? error.name : 'Unknown error'))
   const cutoff = Date.now() - RETENTION_MS
   await env.COMMUNITY_DB.batch([

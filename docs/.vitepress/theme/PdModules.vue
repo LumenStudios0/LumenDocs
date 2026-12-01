@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
+import { useBrand } from './dashboard-brand'
+const brand = useBrand()
 
 const props = defineProps<{ base: string; perms: string[] }>()
 const canEdit = computed(() => props.perms.includes('modules.edit'))
@@ -113,8 +115,8 @@ watch(() => props.base, load)
     <div class="pm-card">
       <h2>Modules &amp; detection settings</h2>
       <p class="pm-muted" v-if="snapshot">Last synced {{ ago(updatedAt) }}. Changes are applied by the plugin and written to its config files.</p>
-      <p class="pm-muted" v-else>Waiting for the plugin to send its module list. Make sure the server is online and updated to the latest Gladiator.</p>
-      <p class="pm-warn" v-if="remoteOff">Remote editing is off on this server. Set <code>dashboard.remote-actions.enabled: true</code> and <code>dashboard.remote-actions.modules: true</code> in the plugin's config.yml, then run <code>/gladiator reload</code>.</p>
+      <p class="pm-muted" v-else>Waiting for the plugin to send its module list. Make sure the server is online and updated to the latest {{ brand.name }}.</p>
+      <p class="pm-warn" v-if="remoteOff">Remote editing is off on this server. Set <code>dashboard.remote-actions.enabled: true</code> and <code>dashboard.remote-actions.modules: true</code> in the plugin's config.yml, then run <code>{{ brand.reloadCommand }}</code>.</p>
       <p class="pm-warn" v-else-if="snapshot && !canEdit">You can view settings but need the <code>modules.edit</code> permission to change them.</p>
       <p class="pm-note" v-if="notice">{{ notice }}</p>
       <input v-if="snapshot" v-model="search" class="pm-search" placeholder="Search modules" />

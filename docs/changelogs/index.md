@@ -4,6 +4,19 @@
 
 ### December 1, 2026
 
+#### Centurion dashboard
+
+- **New [Centurion dashboard](/account/plugin-dashboards/centurion)** in crimson, blood red and imperial gold. Connect a server with `/ct link`.
+- **Performance tab:**
+  - A live health score and the current Lag Shield stage.
+  - MSPT, TPS, memory, entity and chunk tiles.
+  - History charts for up to 7 days.
+  - A per-world breakdown.
+  - A chunk pre-generator you can start and stop from the browser.
+  - Redstone clock and lag spike lists.
+  - Quick actions.
+- Centurion servers also get everything from the Gladiator dashboard: live map, alerts, incidents, reports, modules and ban waves. See the [Centurion guide](/products/centurion).
+
 #### Gladiator 1.4.1
 
 - **Minecraft 26.2 and 26.3 support.** The supported range is now 1.21.6–1.21.11 and 26.1–26.3. Minecraft 26.x servers need Java 25.

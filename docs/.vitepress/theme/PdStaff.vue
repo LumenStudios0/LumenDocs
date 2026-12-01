@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
 import PdIcon from './PdIcon.vue'
+import { useBrand } from './dashboard-brand'
+const root = `/plugin-dashboard/${useBrand().id}`
 
 const props = defineProps<{ view: string; base: string; perms: string[]; focus?: string }>()
 const servers = ref<any[]>([])
@@ -64,10 +66,10 @@ async function act(kind: string) {
   } catch (reason) { fail(reason) }
 }
 async function loadMc() {
-  try { mcName.value = (await api<any>('/plugin-dashboard/gladiator/mclink')).name } catch { /* ignore */ }
+  try { mcName.value = (await api<any>(`${root}/mclink`)).name } catch { /* ignore */ }
 }
 async function saveMc() {
-  try { mcName.value = (await post('/plugin-dashboard/gladiator/mclink', { name: mcName.value }, 'PUT')).name; notice.value = 'Minecraft username saved.' } catch (reason) { fail(reason) }
+  try { mcName.value = (await post(`${root}/mclink`, { name: mcName.value }, 'PUT')).name; notice.value = 'Minecraft username saved.' } catch (reason) { fail(reason) }
 }
 
 // ---------------------------------------------------------------- analytics
@@ -172,22 +174,22 @@ const LABELS: Record<string, string> = {
   'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick', 'players.message': 'Message', 'players.mute': 'Mute', 'players.ban': 'Ban', 'players.spectate': 'Spectate', 'modules.view': 'View modules', 'modules.edit': 'Edit modules', 'command.run': 'Console commands',
 }
 async function loadRoles() {
-  try { rolesData.value = await api<any>('/plugin-dashboard/gladiator/roles') } catch (reason) { fail(reason) }
+  try { rolesData.value = await api<any>(`${root}/roles`) } catch (reason) { fail(reason) }
 }
 async function createRole() {
-  try { await post('/plugin-dashboard/gladiator/roles', { name: newRole.value, perms: ['map.view', 'alerts.view'] }); newRole.value = ''; await loadRoles() } catch (reason) { fail(reason) }
+  try { await post(`${root}/roles`, { name: newRole.value, perms: ['map.view', 'alerts.view'] }); newRole.value = ''; await loadRoles() } catch (reason) { fail(reason) }
 }
 async function toggleRolePerm(role: any, perm: string) {
   role.perms = role.perms.includes(perm) ? role.perms.filter((item: string) => item !== perm) : [...role.perms, perm]
-  try { await post(`/plugin-dashboard/gladiator/roles/${role.id.slice(7)}`, { perms: role.perms }, 'PUT') } catch (reason) { fail(reason); await loadRoles() }
+  try { await post(`${root}/roles/${role.id.slice(7)}`, { perms: role.perms }, 'PUT') } catch (reason) { fail(reason); await loadRoles() }
 }
 async function deleteRole(role: any) {
   if (!confirm(`Delete role "${role.name}"? Members keep their current permissions.`)) return
-  try { await api(`/plugin-dashboard/gladiator/roles/${role.id.slice(7)}`, { method: 'DELETE' }); await loadRoles() } catch (reason) { fail(reason) }
+  try { await api(`${root}/roles/${role.id.slice(7)}`, { method: 'DELETE' }); await loadRoles() } catch (reason) { fail(reason) }
 }
 
 async function loadOverview() {
-  try { servers.value = (await api<any>('/plugin-dashboard/gladiator/overview')).servers } catch (reason) { fail(reason) }
+  try { servers.value = (await api<any>(`${root}/overview`)).servers } catch (reason) { fail(reason) }
 }
 
 let reportTimer: number | undefined

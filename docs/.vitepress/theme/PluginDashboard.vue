@@ -6,6 +6,13 @@ import PdStaff from './PdStaff.vue'
 import PdModules from './PdModules.vue'
 import PdBanWave from './PdBanWave.vue'
 import PdLinkGuide from './PdLinkGuide.vue'
+import PdPerformance from './PdPerformance.vue'
+import { brandFor, provideBrand } from './dashboard-brand'
+
+const props = defineProps<{ plugin?: string }>()
+const brand = brandFor(props.plugin)
+provideBrand(brand)
+const api = `/plugin-dashboard/${brand.id}`
 
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
 type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
@@ -19,6 +26,7 @@ type Action = { id: string; kind: string; payload: any; status: string; result: 
 
 const TAB_DEFS = [
   { name: 'Overview', icon: 'grid', perm: 'any', group: 'main' },
+  { name: 'Performance', icon: 'heat', perm: 'perf.view', group: 'main' },
   { name: 'Live map', icon: 'map', perm: 'map.view', group: 'main' },
   { name: 'Follow cam', icon: 'camera', perm: 'follow.view', group: 'main' },
   { name: 'Players', icon: 'users', perm: 'follow.view', group: 'main' },
@@ -47,10 +55,11 @@ const PERM_LABELS: Record<string, string> = {
   'ai.use': 'Use AI analysis', 'inventory.view': 'View inventories', 'inventory.edit': 'Take / give items', 'players.kick': 'Kick players',
   'players.message': 'Message players', 'command.run': 'Run console commands', 'profiles.view': 'Player profiles', 'notes.manage': 'Case notes & watchlist',
   'analytics.view': 'Heatmap, trends & health', 'reports.view': 'View reports', 'reports.manage': 'Handle reports', 'players.mute': 'Mute players', 'players.ban': 'Ban players', 'players.spectate': 'Teleport spectate',
+  'perf.view': 'Performance (MSPT, memory, lag shield)', 'perf.manage': 'Run pre-gen & performance actions',
   'banwave.view': 'View the ban wave queue', 'banwave.manage': 'Run and edit ban waves', 'modules.view': 'View module settings', 'modules.edit': 'Edit modules, settings & ore lists',
 }
 
-const tab = ref<string>('Overview')
+const tab = ref<string>(brand.id === 'centurion' ? 'Performance' : 'Overview')
 const loading = ref(true)
 const error = ref('')
 const plugins = ref<Plugin[]>([])
@@ -76,7 +85,7 @@ const consoleLine = ref('')
 const giveMaterial = ref('')
 const giveAmount = ref(1)
 const actionNotice = ref('')
-const gladiator = computed(() => plugins.value.find(plugin => plugin.id === 'gladiator'))
+const gladiator = computed(() => plugins.value.find(plugin => plugin.id === brand.id))
 const server = computed(() => servers.value.find(item => item.id === serverId.value))
 const can = (perm: string) => !!server.value?.perms?.includes(perm)
 const menuOpen = ref(false)
@@ -93,7 +102,7 @@ async function queueWatched() {
     error.value = ''
   } catch (failure: any) { error.value = failure?.message || 'Could not queue the player.' }
 }
-const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'any' ? true
+const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'perf.view' && brand.id !== 'centurion') ? false : (def.perm === 'any' ? true
   : def.perm === 'link' ? !servers.value.length || can('servers.manage')
   : def.perm === 'actions'
   ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
@@ -106,7 +115,7 @@ let raf = 0
 let polling = false
 let autoTried = false
 
-const base = computed(() => `/plugin-dashboard/gladiator/servers/${serverId.value}`)
+const base = computed(() => `${api}/servers/${serverId.value}`)
 const riskColor = (risk: number) => (risk >= 40 ? '#f87171' : risk >= 15 ? '#fbbf24' : '#34d399')
 const ago = (time: number | null) => {
   if (!time) return 'never'
@@ -120,7 +129,7 @@ async function loadAll() {
   try {
     plugins.value = (await accountRequest<{ plugins: Plugin[] }>('/plugin-dashboard/me')).plugins
     if (gladiator.value?.owned) {
-      servers.value = (await accountRequest<{ servers: Server[] }>('/plugin-dashboard/gladiator/servers')).servers
+      servers.value = (await accountRequest<{ servers: Server[] }>(`${api}/servers`)).servers
       if (!servers.value.length && !autoTried) {
         autoTried = true
         await createServer(true)
@@ -169,7 +178,7 @@ async function loadActions() {
 const roles = ref<{ presets: any[]; custom: any[] }>({ presets: [], custom: [] })
 async function setRole(user: Trusted, role: string) {
   try {
-    const data = await accountRequest<{ perms: string[] }>(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ role }) })
+    const data = await accountRequest<{ perms: string[] }>(`${api}/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ role }) })
     user.role = role
     user.perms = data.perms
   } catch (reason: any) { trustNotice.value = reason?.message || 'Could not set the role.' }
@@ -177,13 +186,13 @@ async function setRole(user: Trusted, role: string) {
 async function setExpiry(user: Trusted, value: string) {
   if (!value) return
   try {
-    const data = await accountRequest<{ expiresAt: number | null }>(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ expiresInDays: value === 'never' ? null : Number(value) }) })
+    const data = await accountRequest<{ expiresAt: number | null }>(`${api}/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ expiresInDays: value === 'never' ? null : Number(value) }) })
     user.expiresAt = data.expiresAt
   } catch (reason: any) { trustNotice.value = reason?.message || 'Could not set the expiry.' }
 }
 async function loadTrusted() {
-  try { roles.value = await accountRequest('/plugin-dashboard/gladiator/roles') } catch { /* optional */ }
-  const data = await accountRequest<{ permissions: string[]; trusted: Trusted[] }>('/plugin-dashboard/gladiator/trusted')
+  try { roles.value = await accountRequest(`${api}/roles`) } catch { /* optional */ }
+  const data = await accountRequest<{ permissions: string[]; trusted: Trusted[] }>(`${api}/trusted`)
   allPerms.value = data.permissions
   trusted.value = data.trusted
 }
@@ -211,10 +220,10 @@ async function createServer(auto = false) {
   busy.value = true
   try {
     const name = servers.value.length ? `Server ${servers.value.length + 1}` : 'My server'
-    const result = await accountRequest<{ server: { id: string }; token: string }>('/plugin-dashboard/gladiator/servers', { method: 'POST', body: JSON.stringify({ name }) })
+    const result = await accountRequest<{ server: { id: string }; token: string }>(`${api}/servers`, { method: 'POST', body: JSON.stringify({ name }) })
     newToken.value = result.token
     if (auto) tab.value = 'Servers'
-    servers.value = (await accountRequest<{ servers: Server[] }>('/plugin-dashboard/gladiator/servers')).servers
+    servers.value = (await accountRequest<{ servers: Server[] }>(`${api}/servers`)).servers
     serverId.value = result.server.id
   } catch (reason: any) {
     error.value = reason?.message || 'Could not create the server.'
@@ -224,11 +233,11 @@ async function createServer(auto = false) {
 }
 async function rotate(id: string) {
   if (!confirm('Rotate this token? The old token stops working immediately.')) return
-  newToken.value = (await accountRequest<{ token: string }>(`/plugin-dashboard/gladiator/servers/${id}/rotate`, { method: 'POST' })).token
+  newToken.value = (await accountRequest<{ token: string }>(`${api}/servers/${id}/rotate`, { method: 'POST' })).token
 }
 async function remove(id: string) {
   if (!confirm('Disconnect this server and delete its token?')) return
-  await accountRequest(`/plugin-dashboard/gladiator/servers/${id}`, { method: 'DELETE' })
+  await accountRequest(`${api}/servers/${id}`, { method: 'DELETE' })
   if (serverId.value === id) serverId.value = ''
   await loadAll()
 }
@@ -236,7 +245,7 @@ async function remove(id: string) {
 async function addTrusted() {
   trustNotice.value = ''
   try {
-    await accountRequest('/plugin-dashboard/gladiator/trusted', { method: 'POST', body: JSON.stringify({ username: trustName.value }) })
+    await accountRequest(`${api}/trusted`, { method: 'POST', body: JSON.stringify({ username: trustName.value }) })
     trustName.value = ''
     await loadTrusted()
   } catch (reason: any) {
@@ -247,7 +256,7 @@ async function togglePerm(user: Trusted, perm: string) {
   const next = user.perms.includes(perm) ? user.perms.filter(item => item !== perm) : [...user.perms, perm]
   user.perms = next
   try {
-    await accountRequest(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ perms: next }) })
+    await accountRequest(`${api}/trusted/${user.id}`, { method: 'PUT', body: JSON.stringify({ perms: next }) })
   } catch (reason: any) {
     trustNotice.value = reason?.message || 'Could not save permissions.'
     await loadTrusted()
@@ -255,7 +264,7 @@ async function togglePerm(user: Trusted, perm: string) {
 }
 async function removeTrusted(user: Trusted) {
   if (!confirm(`Remove ${user.name}'s access?`)) return
-  await accountRequest(`/plugin-dashboard/gladiator/trusted/${user.id}`, { method: 'DELETE' })
+  await accountRequest(`${api}/trusted/${user.id}`, { method: 'DELETE' })
   await loadTrusted()
 }
 
@@ -697,7 +706,7 @@ onMounted(async () => {
   await loadAll()
   if (serverId.value) { poll(); loadAlerts().catch(() => {}); loadIncidents().catch(() => {}); loadActions() }
   pollTimer = window.setInterval(() => {
-    if (['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries'].includes(tab.value)) return
+    if (['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries', 'Performance'].includes(tab.value)) return
     poll()
     if (tab.value === 'Live map' && Date.now() % 10000 < 1600) loadAlerts().catch(() => {})
     if (tab.value === 'Console' || tab.value === 'Players') loadActions()
@@ -709,12 +718,12 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 </script>
 
 <template>
-  <section class="pd">
-    <div class="pd-bg" aria-hidden="true" :style="{ backgroundImage: 'url(/assets/gladiator/lightning-bg.jpg)' }"></div>
+  <section class="pd" :class="brand.themeClass">
+    <div class="pd-bg" aria-hidden="true" :style="{ backgroundImage: `url(${brand.background})` }"></div>
     <header class="pd-head">
       <div class="pd-hero">
-        <h1 class="pd-sr">Gladiator dashboard</h1>
-        <div class="pd-banner" role="img" aria-label="Gladiator" :style="{ backgroundImage: 'url(/assets/gladiator/logo-banner.jpg)' }"></div>
+        <h1 class="pd-sr">{{ brand.name }} dashboard</h1>
+        <div class="pd-banner" role="img" :aria-label="brand.name" :style="{ backgroundImage: `url(${brand.banner})` }"></div>
         <p class="pd-eyebrow">Server control center</p>
       </div>
       <div v-if="servers.length" class="pd-switch">
@@ -737,14 +746,14 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     <p v-if="loading" class="pd-muted">Loading…</p>
     <p v-else-if="error && !gladiator" class="pd-error">{{ error }}</p>
     <div v-else-if="gladiator && !gladiator.owned" class="pd-card pd-locked">
-      <h2>Gladiator license required</h2>
-      <p>Link the Discord account that owns a Gladiator license to open this dashboard.</p>
+      <h2>{{ brand.name }} license required</h2>
+      <p>Link the Discord account that owns a {{ brand.name }} license to open this dashboard.</p>
     </div>
 
     <template v-else>
       <div class="pd-shell" :class="{ collapsed: navHidden }">
         <nav class="pd-tabs" role="tablist" aria-orientation="vertical">
-          <div class="pd-logo" role="img" aria-label="Gladiator" :style="{ backgroundImage: 'url(/assets/gladiator/logo-banner.jpg)' }"></div>
+          <div class="pd-logo" role="img" :aria-label="brand.name" :style="{ backgroundImage: `url(${brand.banner})` }"></div>
           <button class="pd-fold" :aria-label="navHidden ? 'Show menu' : 'Hide menu'" :title="navHidden ? 'Show menu' : 'Hide menu'" @click="navHidden = !navHidden"><PdIcon name="chevron" :size="16" class="pd-fold-ico" :class="{ flip: navHidden }" /><span v-if="!navHidden">Hide menu</span></button>
           <a v-if="!navHidden" class="pd-back" href="/account/">← Account menu</a>
           <div v-if="server" class="pd-srv"><strong>{{ server.name }}</strong><span><i class="pd-dot" :class="{ on: server.online }" />{{ server.online ? 'Running' : 'Offline' }}</span></div>
@@ -757,6 +766,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
         <div class="pd-main">
           <p v-if="error" class="pd-error">{{ error }}</p>
 
+          <PdPerformance v-if="server && tab === 'Performance'" :base="base" :perms="server.perms || []" :online="server.online" />
           <PdModules v-if="server && tab === 'Modules'" :base="base" :perms="server.perms || []" />
           <PdBanWave v-if="server && tab === 'Ban wave'" :base="base" :perms="server.perms || []" />
           <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
@@ -764,7 +774,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <PdLinkGuide v-if="tab === 'Link a server'" @open-servers="tab = 'Servers'" />
           <PdLinkGuide v-else-if="server && server.owner !== false && !server.lastSeenAt && !['Servers', 'Trusted users', 'Roles'].includes(tab)" compact />
 
-          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries', 'Link a server'].includes(tab)" class="pd-stats">
+          <div v-if="server && !['Servers', 'Trusted users', 'Roles', 'Overview', 'Profiles', 'Reports', 'Analytics', 'AI summaries', 'Link a server', 'Performance'].includes(tab)" class="pd-stats">
             <div><span>Players</span><strong>{{ server.players ?? 0 }}</strong></div>
             <div><span>TPS</span><strong>{{ server.tps ?? '–' }}</strong></div>
             <div><span>Plugin</span><strong>{{ server.pluginVersion || '–' }}</strong></div>
@@ -916,7 +926,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <!-- CONSOLE -->
           <div v-if="tab === 'Console'" class="pd-card">
             <h2>Remote actions</h2>
-            <p class="pd-muted">Every action is logged with who ran it. The server must allow it under <code>dashboard.remote-actions</code> in Gladiator's config.yml.</p>
+            <p class="pd-muted">Every action is logged with who ran it. The server must allow it under <code>dashboard.remote-actions</code> in {{ brand.configFile }}.</p>
             <form v-if="can('command.run')" class="pd-form pd-console" @submit.prevent="runConsole">
               <span class="pd-prompt">/</span>
               <input v-model="consoleLine" placeholder="say Hello everyone" maxlength="200" autocomplete="off">
@@ -971,7 +981,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <!-- SERVERS -->
           <div v-if="tab === 'Servers'" class="pd-card">
             <h2>Connected servers</h2>
-            <p class="pd-muted">Fastest way to add a server: run <code>/gladiator link dashboard</code> on it and click the link. <a href="#" @click.prevent="tab = 'Link a server'">How it works</a></p>
+            <p class="pd-muted">Fastest way to add a server: run <code>{{ brand.linkCommand }}</code> on it and click the link. <a href="#" @click.prevent="tab = 'Link a server'">How it works</a></p>
             <div v-for="item in servers.filter(entry => entry.owner)" :key="item.id" class="pd-alert">
               <strong>{{ item.name }}</strong>
               <span class="pd-pill" :class="{ on: item.online }">{{ item.online ? 'Online' : 'Offline' }}</span>
@@ -983,7 +993,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
               <button :disabled="busy" @click="createServer()">Add a server with a token instead</button>
             </div>
             <div v-if="newToken" class="pd-token">
-              <p>Copy this token now — it is shown once. Add it to Gladiator's <code>config.yml</code>:</p>
+              <p>Copy this token now — it is shown once. Add it to {{ brand.configFile.replace("'s config.yml", "'s") }} <code>config.yml</code>:</p>
               <pre>dashboard:
   enabled: true
   token: "{{ newToken }}"</pre>
@@ -1132,4 +1142,33 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-link { color: var(--vp-c-brand-1); }
 .pd-canvas-wrap { border-color: var(--vp-c-divider); box-shadow: 0 0 34px rgb(217 70 239 / 10%); }
 @media (max-width: 860px) { .pd-head { flex-direction: column; align-items: flex-start; } .pd-tabs button.active::before { display: none; } .pd-logo { display: none; } }
+/* ---- Centurion theme: crimson #9B111E, blood red #C8102E, imperial gold #D4A017 ---- */
+.pd.pd-centurion {
+  --pd-accent: #d4a017; --pd-accent-2: #c8102e; --pd-glow: rgb(212 160 23 / 38%);
+  --vp-c-brand-1: #e8b93a; --vp-c-brand-2: #d4a017; --vp-c-brand-3: #9b111e; --vp-c-brand-soft: rgb(212 160 23 / 15%);
+  --vp-c-bg: rgb(14 3 5 / 92%); --vp-c-bg-soft: rgb(36 8 12 / 70%); --vp-c-bg-elv: #1c0608;
+  --vp-c-divider: rgb(212 160 23 / 22%); --vp-c-text-1: #fbf3e4; --vp-c-text-2: #e3c9a4; --vp-c-text-3: #a88a74;
+}
+.pd-centurion .pd-bg { background-color: #0b0204; }
+.pd-centurion .pd-bg::after { background: radial-gradient(ellipse at 50% -10%, rgb(200 16 46 / 20%), rgb(11 2 4 / 80%) 65%), linear-gradient(180deg, rgb(11 2 4 / 25%), rgb(11 2 4 / 94%)); }
+.pd-centurion .pd-head { background: linear-gradient(100deg, rgb(30 4 8 / 86%), rgb(110 12 24 / 45%)); box-shadow: 0 0 42px rgb(200 16 46 / 16%), inset 0 1px 0 rgb(212 160 23 / 18%); }
+.pd-centurion .pd-banner, .pd-centurion .pd-logo { aspect-ratio: 1200 / 300; background-position: center; background-size: contain; -webkit-mask-image: none; mask-image: none; }
+.pd-centurion .pd-menu-btn { background: rgb(34 6 10 / 85%); }
+.pd-centurion .pd-menu-list { background: rgb(22 4 7 / 97%); box-shadow: 0 18px 40px rgb(0 0 0 / 55%), 0 0 24px rgb(200 16 46 / 18%); }
+.pd-centurion .pd-menu-list li.sel { background: linear-gradient(90deg, rgb(200 16 46 / 30%), rgb(212 160 23 / 10%)); }
+.pd-centurion .pd-tabs { background: linear-gradient(180deg, rgb(34 6 10 / 88%), rgb(16 3 5 / 88%)); box-shadow: 0 0 36px rgb(200 16 46 / 12%); }
+.pd-centurion .pd-tabs button:hover { background: rgb(212 160 23 / 10%); }
+.pd-centurion .pd-tabs button.active { background: linear-gradient(90deg, rgb(200 16 46 / 34%), rgb(212 160 23 / 10%)); box-shadow: inset 0 0 0 1px rgb(212 160 23 / 40%), 0 0 18px rgb(200 16 46 / 20%); }
+.pd-centurion .pd-tabs button.active::before { background: linear-gradient(180deg, #f3cf6b, #c8102e); }
+.pd-centurion .pd-stats div, .pd-centurion .pd-card { box-shadow: 0 0 28px rgb(200 16 46 / 8%); }
+.pd-centurion .pd-stats div::before { background: linear-gradient(90deg, #9b111e, #d4a017, transparent); }
+.pd-centurion .pd-card h2 { color: #f3cf6b; }
+.pd-centurion select, .pd-centurion input:not([type]), .pd-centurion input[type='number'], .pd-centurion input[type='text'] { background: rgb(24 4 7 / 75%); }
+.pd-centurion select:focus, .pd-centurion input:focus { box-shadow: 0 0 0 3px rgb(212 160 23 / 22%); }
+.pd-centurion .pd-canvas-tools button.solid, .pd-centurion .pd-btns button:not(.danger):hover { background: linear-gradient(90deg, #9b111e, #c8102e); color: #fbf3e4; }
+.pd-centurion .pd-row:hover, .pd-centurion .pd-row.active { box-shadow: 0 0 14px rgb(212 160 23 / 18%); }
+.pd-centurion .pd-canvas-wrap { box-shadow: 0 0 34px rgb(200 16 46 / 12%); }
+.pd-centurion .pd-dot.on { background: #d4a017; box-shadow: 0 0 8px #d4a017; }
+.pd-centurion .pd-pill.on { background: rgb(212 160 23 / 18%); color: #f3cf6b; }
+.pd-centurion .pd-canvas-tools button, .pd-centurion .pd-controls button, .pd-centurion .pd-ai button, .pd-centurion .pd-form button, .pd-centurion .pd-btns button, .pd-centurion .pd-focus button { background: rgb(30 4 8 / 60%); }
 </style>

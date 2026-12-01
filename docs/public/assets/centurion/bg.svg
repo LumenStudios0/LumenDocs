@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" preserveAspectRatio="xMidYMid slice">
+<defs>
+<radialGradient id="a" cx="50%" cy="0%" r="80%"><stop offset="0" stop-color="#5c0a14"/><stop offset=".55" stop-color="#1a0407"/><stop offset="1" stop-color="#0b0204"/></radialGradient>
+<pattern id="p" width="80" height="80" patternUnits="userSpaceOnUse"><path d="M40 0 L80 40 L40 80 L0 40 Z" fill="none" stroke="#d4a017" stroke-opacity=".05" stroke-width="1"/></pattern>
+<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8102e" stop-opacity=".25"/><stop offset="1" stop-color="#c8102e" stop-opacity="0"/></linearGradient>
+</defs>
+<rect width="1920" height="1080" fill="url(#a)"/>
+<rect width="1920" height="1080" fill="url(#p)"/>
+<path d="M760 0 L1160 0 L1500 1080 L420 1080 Z" fill="url(#beam)" opacity=".5"/>
+<g fill="none" stroke="#d4a017" stroke-opacity=".08" stroke-width="2">
+<path d="M220 1080 V560 M300 1080 V560 M380 1080 V560 M190 560 H410 M180 540 H420"/>
+<path d="M1540 1080 V560 M1620 1080 V560 M1700 1080 V560 M1510 560 H1730 M1500 540 H1740"/>
+</g>
+</svg>

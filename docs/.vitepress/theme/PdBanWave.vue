@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountRequest } from './licensing-api'
+import { useBrand } from './dashboard-brand'
+const brand = useBrand()
 
 const props = defineProps<{ base: string; perms: string[] }>()
 const canManage = computed(() => props.perms.includes('banwave.manage'))
@@ -79,7 +81,7 @@ watch(snapshot, value => { if (value?.intervalHours) hours.value = value.interva
       <h2>Ban wave</h2>
       <p class="bw-muted">Cheaters wait in a queue and are banned together, so they cannot tell which action got them caught. Any check can feed the queue by using the <code>banwave</code> response, and staff can add players by hand.</p>
       <p class="bw-muted" v-if="snapshot">Last synced {{ ago(updatedAt) }}.</p>
-      <p class="bw-muted" v-else>Waiting for the plugin to send its ban wave queue. Make sure the server is online and updated to the latest Gladiator.</p>
+      <p class="bw-muted" v-else>Waiting for the plugin to send its ban wave queue. Make sure the server is online and updated to the latest {{ brand.name }}.</p>
       <p class="bw-warn" v-if="remoteOff">Remote actions are off on this server. Set <code>dashboard.remote-actions.enabled: true</code> and <code>dashboard.remote-actions.punishments: true</code> in the plugin's config.yml to run waves from here.</p>
       <p class="bw-warn" v-else-if="snapshot && !canManage">You can view the queue but need the <code>banwave.manage</code> permission to change it.</p>
       <p class="bw-note" v-if="notice">{{ notice }}</p>
