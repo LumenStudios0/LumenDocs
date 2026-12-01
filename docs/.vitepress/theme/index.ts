@@ -532,23 +532,6 @@ export default {
           currentPath.value !== '/bookmarks' && h(DocBookmarks),
         ],
         'layout-top': () => [
-          // Real liquid-glass refraction: feTurbulence warps a fractal noise field, feDisplacementMap
-          // uses that field to bend the backdrop under glass surfaces (nav pill, menu panels, cards)
-          // the way a curved piece of glass lenses what's behind it — not a flat CSS blur.
-          h('svg', { class: 'lumen-liquid-glass-defs', 'aria-hidden': 'true', focusable: 'false' }, [
-            h('defs', [
-              h('filter', { id: 'lumen-liquid-glass', x: '-20%', y: '-20%', width: '140%', height: '140%', colorInterpolationFilters: 'sRGB' }, [
-                h('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.008 0.012', numOctaves: 2, seed: 7, result: 'noise' }),
-                h('feGaussianBlur', { in: 'noise', stdDeviation: 2, result: 'softNoise' }),
-                h('feDisplacementMap', { in: 'SourceGraphic', in2: 'softNoise', scale: 18, xChannelSelector: 'R', yChannelSelector: 'G' }),
-              ]),
-              h('filter', { id: 'lumen-liquid-glass-strong', x: '-20%', y: '-20%', width: '140%', height: '140%', colorInterpolationFilters: 'sRGB' }, [
-                h('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.01 0.018', numOctaves: 2, seed: 11, result: 'noise2' }),
-                h('feGaussianBlur', { in: 'noise2', stdDeviation: 2.4, result: 'softNoise2' }),
-                h('feDisplacementMap', { in: 'SourceGraphic', in2: 'softNoise2', scale: 30, xChannelSelector: 'R', yChannelSelector: 'G' }),
-              ]),
-            ]),
-          ]),
           h('div', { class: 'lumen-route-sweep', 'aria-hidden': 'true' }),
           h('div', { class: 'lumen-day-night-fade', 'aria-hidden': 'true' }),
           h('div', { class: 'lumen-motion-backdrop', 'aria-hidden': 'true' }, [

@@ -132,32 +132,14 @@ html:not(.dark) :is(.lumen-card, .VPCard, .home-entry-card, .home-step, .account
   .dark :is(.lumen-card, .VPCard, .home-entry-card, .home-step) { background: rgb(26 18 40 / 92%); }
 }
 
-/* ---- real liquid glass: SVG refraction, not just backdrop blur ----
-   The filter (defined once, globally, in index.ts's layout-top) runs the backdrop through
-   feTurbulence + feDisplacementMap so the content behind the glass actually bends and swims,
-   the way a curved lens does. This is additive progressive enhancement: any browser that can't
-   parse url(#id) inside backdrop-filter simply drops this whole declaration at parse time and
-   keeps the plain blur() from the rules above it, so there's no broken fallback state. */
-.lumen-liquid-glass-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
-
-@supports (backdrop-filter: url(#lumen-liquid-glass)) or (-webkit-backdrop-filter: url(#lumen-liquid-glass)) {
-  @media (min-width: 640px) {
-    .VPNavBar .wrapper {
-      backdrop-filter: url(#lumen-liquid-glass) blur(16px) saturate(190%) brightness(1.06);
-      -webkit-backdrop-filter: url(#lumen-liquid-glass) blur(16px) saturate(190%) brightness(1.06);
-    }
-  }
-  .lumen-nav-menu-panel,
-  .lumen-account-menu,
-  .lumen-notification-panel {
-    backdrop-filter: url(#lumen-liquid-glass-strong) blur(20px) saturate(190%) brightness(1.05);
-    -webkit-backdrop-filter: url(#lumen-liquid-glass-strong) blur(20px) saturate(190%) brightness(1.05);
-  }
-  .dark :is(.lumen-card, .VPCard, .VPFeature, .home-entry-card, .home-step, .home-feature-card, .account-product-card, .website-panel, .ticket-message, .ticket-routing, .website-list > article, .website-list > details, .ticket-cards > article, .server-workspace, .plugin-card) {
-    backdrop-filter: url(#lumen-liquid-glass) blur(18px) saturate(170%);
-    -webkit-backdrop-filter: url(#lumen-liquid-glass) blur(18px) saturate(170%);
-  }
-}
+/* ---- liquid glass ----
+   An earlier pass tried routing backdrop-filter through an SVG feDisplacementMap filter for a
+   true refraction effect. Pulled: that combination renders unpredictably across browsers (GPU-
+   composited backdrop-filter + a referenced SVG filter region can sample backdrop content from
+   the wrong place, which is exactly the torn/bleeding-through look it produced here). The plain
+   blur()+saturate() rules above this comment, plus the specular sheen below, are the stable
+   "glass" look and are what every surface actually uses now. */
+.lumen-liquid-glass-defs { display: none; }
 
 /* A thin, moving specular highlight along the top edge — the bit of a real glass pane that
    actually catches the light — layered on top of every liquid-glass surface. */
