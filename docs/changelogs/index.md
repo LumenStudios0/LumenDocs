@@ -24,6 +24,8 @@ A site-wide redesign, a new sign-in page and big Gladiator additions.
 - **Ban waves:** queue cheaters and ban them together from `/gladiator banwave`, the in-game dashboard or the website. Includes a countdown, schedule and history.
 - **Gladiator dashboard overhaul:** its own logo, lightning background, colours and server menu, a new Ban wave tab and per-detector switches in Modules.
 - **Module rework:** Anti-Dupe now catches rollback dupes and removes the extra items, Anti-Exploit removes illegal items and oversized books and signs, Anti-Fly uses a server-side gravity model, combat checks look for real evidence, and Anti-Ban-Evasion links new accounts to banned ones across restarts. See [Module rework](/products/gladiator#module-rework-v-next).
+- **Other anti-cheat hooks, Folia and 26.x:** Gladiator now listens for flags from Vulcan, Matrix, Spartan, AAC, Grim and others and folds them into the same incident, runs on Folia, and accepts 26.1+ servers. Obfuscation on the distributed jar was also hardened. See [Other anti-cheats, Folia, and 26.x](/products/gladiator#other-anti-cheats-folia-and-26-x-v-next).
+- **Fewer false reach flags, plainer alerts:** Anti-reach needs two exceedances within 4 seconds before it alerts, and staff alert text was rewritten from one long auto-generated sentence into short, plain messages.
 - Read the full [Gladiator guide](/products/gladiator).
 
 ### November 17, 2026

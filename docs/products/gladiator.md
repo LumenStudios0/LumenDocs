@@ -1,6 +1,6 @@
 # Gladiator
 
-<span class="compat-badge">Minecraft 1.21.6–1.21.11 · Java 21+ · Bukkit, Spigot, Paper, Purpur</span>
+<span class="compat-badge">Minecraft 1.21.6–26.2 · Java 21+ · Bukkit, Spigot, Paper, Purpur, Folia</span>
 
 Gladiator brings server-side security checks and staff tools together. Many checks use normal Bukkit events; packet masking and a few other features need a compatible PacketEvents install.
 
@@ -11,6 +11,8 @@ Gladiator brings server-side security checks and staff tools together. Many chec
 - Modular movement, combat, interaction, anti-ESP, anti-xray, anti-structure, and rate-limit checks.
 - A behaviour check suite of 140+ small detectors (Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets) that only alert when several detectors agree.
 - Blocked mods: 200+ cheat clients and unfair-advantage mods are kicked (or warned, banned, or queued) by client brand and plugin channels.
+- Hooks into other anti-cheats (Vulcan, Grim, Matrix, Spartan, AAC and more) so their flags count toward the same incident as Gladiator's own checks.
+- Runs on Folia as well as Paper/Spigot/Purpur, and accepts 26.1+ servers.
 - Ban waves: queue cheaters and ban them together, from a command, the in-game dashboard or the website.
 - Configurable alerting, violation scoring, check thresholds, and enforcement modes.
 - A dashboard for module status, player profiles, security logs, and diagnostics, in game and on the website.
@@ -171,3 +173,12 @@ A server cannot read a client's camera, so Gladiator uses two server-visible tel
 - Repeated identical flags are collapsed in the console (`notifications.console-throttle-seconds`) and in staff chat (`notifications.alert-throttle-seconds`, shown as x3). Kicks and bans are never delayed by this.
 - **Adaptive tuning** (`adaptive:` in `config.yml`) learns from your server. Movement and combat checks pause while TPS is low or a player's ping is very high, a check that suddenly flags many players at once is paused for a while and staff are told, a check that staff keep marking as a false positive needs repeat evidence, and repeat offenders gain weight.
 - Anti-ESP uses several body points, an always-visible radius and a short grace period, so players no longer pop in around corners.
+- Anti-reach now needs two exceedances within 4 seconds before it alerts, instead of any single marginal hit, and allows more leeway for ping and a moving target.
+- Staff alerts are shorter and plainer ("ArchiveVex tripped antireach: reach 3.57 exceeded allowed 3.42 (low confidence)") instead of one long sentence stuffed with every known fact. The full technical detail (context, baselines, timeline) is still in `/gladiator logs` and `/gladiator investigate`, it's just not repeated in every chat line.
+
+## Other anti-cheats, Folia, and 26.x (v-next)
+
+- **Other anti-cheat hooks:** `modules.externalac` in `config.yml` listens for flag events from Vulcan, Matrix, Spartan, AAC, Grim and a few others, without needing their jars at build time. Enough flags from any combination of hooked anti-cheats within the configured window (`flags-required`, `window-seconds`) counts as one Gladiator incident. Add any other anti-cheat with a Bukkit flag event under `extra-hooks`. Not every anti-cheat exposes one publicly — check your server console for a one-line summary of what was found and hooked on startup.
+- **Folia:** `folia-supported: true`. All scheduling, per-player tasks, and punishments run through a Folia-safe scheduler. The web dashboard's live sync is disabled on Folia, since it reads every player across regions; everything else runs as normal. This has not been tested on a live Folia server yet — please report anything odd.
+- **Minecraft 26.x:** servers on 26.1 and newer are accepted. Gladiator is still built against the 1.21.6 API, so test your exact build before relying on it in production.
+- **Obfuscation:** the distributed jar is obfuscated with ProGuard — flattened package structure, confusable renamed symbols, no readable class or method names. This raises the cost of decompiling the jar; it is not a claim that the jar cannot be reverse-engineered.
