@@ -141,33 +141,4 @@ html:not(.dark) :is(.lumen-card, .VPCard, .home-entry-card, .home-step, .account
    "glass" look and are what every surface actually uses now. */
 .lumen-liquid-glass-defs { display: none; }
 
-/* A thin, moving specular highlight along the top edge — the bit of a real glass pane that
-   actually catches the light — layered on top of every liquid-glass surface. */
-.VPNavBar .wrapper,
-.lumen-nav-menu-panel,
-.lumen-account-menu,
-.lumen-notification-panel {
-  position: relative;
-  isolation: isolate;
-}
-.VPNavBar .wrapper::before,
-.lumen-nav-menu-panel::before,
-.lumen-account-menu::before,
-.lumen-notification-panel::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 1;
-  background: conic-gradient(from 200deg at 30% -10%, rgb(255 255 255 / 55%), transparent 28%, transparent 72%, rgb(255 255 255 / 20%));
-  mix-blend-mode: overlay;
-  opacity: 0.8;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .lumen-nav-menu-panel::before { animation: lumen-glass-sheen 6s ease-in-out infinite; }
-}
-@keyframes lumen-glass-sheen {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 0.95; }
-}
+
