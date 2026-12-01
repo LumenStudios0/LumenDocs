@@ -92,27 +92,27 @@ export default {
       const isOperations = computed(() => /^\/(?:account|admin|staff)(?:\/|$)/.test(currentPath.value))
       let traversingHistory = false
       const topNavigationItems = [
-        { text: 'Documentation', link: '/docs/', detail: 'Answers, without the digging.', icon: 'M4 3h12l4 4v14H4zM14 3v6h6M8 13h8M8 17h5' },
-        { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', icon: 'm12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8M12 13v9' },
-        { text: 'Commissions', link: '/commissions', detail: 'Build and price your own plugin.', icon: 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
-        { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', icon: 'M3 4h18v16H3zM3 9h18M9 9v11' },
-        { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 22v-3a8 8 0 0 1 16 0v3' },
-        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', icon: 'M3 4h18v16H3zM7 15l3-4 3 2 4-5' },
-        { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', icon: 'M12 3v9l6 3M5 5a9 9 0 1 0 14 0' },
-        { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', icon: 'M4 4h16v16H4zM7 8h10M7 12h10M7 16h6' },
-        { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', icon: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z' },
-        { text: 'Support & requests', link: '/reports/', detail: 'Get a hand. Share an idea.', icon: 'M4 4h16v12H9l-5 5zM8 8h8M8 12h5' },
-        { text: 'Release notes', link: '/changelogs/', detail: 'See what is new at Lumen.', icon: 'M12 8v5l3 2M4 6a9 9 0 1 1-1 9M3 3v5h5' },
-        { text: 'Compatibility checker', link: '/getting-started/compatibility', detail: 'Check declared plugin requirements.', icon: 'm5 12 4 4L19 6' },
-        { text: 'Service status', link: '/status', detail: 'Service health and maintenance.', icon: 'M3 12h4l3-7 4 14 3-7h4' },
+        { text: 'Documentation', link: '/docs/', detail: 'Answers, without the digging.', emoji: '📖', group: 'Explore' },
+        { text: 'Plugin catalog', link: '/plugins/', detail: 'Find your next server upgrade.', emoji: '🧩', group: 'Explore' },
+        { text: 'Getting started', link: '/getting-started/', detail: 'From download to first launch.', emoji: '🚀', group: 'Explore' },
+        { text: 'Compatibility checker', link: '/getting-started/compatibility', detail: 'Check declared plugin requirements.', emoji: '✅', group: 'Explore' },
+        { text: 'Commissions', link: '/commissions', detail: 'Build and price your own plugin.', emoji: '🛠️', group: 'Build' },
+        { text: 'Plugin dashboards', link: '/account/plugin-dashboards/', detail: 'Live tools for the plugins you own.', emoji: '📊', group: 'Build' },
+        { text: 'Customer portal', link: '/account/', detail: 'Your products. Your workspace.', emoji: '🗂️', group: 'Account' },
+        { text: 'Member profiles', link: '/members/', detail: 'Meet the community. Customize your profile.', emoji: '👤', group: 'Account' },
+        { text: 'Product trials', link: '/account/trials', detail: 'Request and track trial access.', emoji: '🧪', group: 'Account' },
+        { text: 'Studio updates', link: '/updates', detail: 'The latest product news.', emoji: '📰', group: 'Updates' },
+        { text: 'Release notes', link: '/changelogs/', detail: 'See what is new at Lumen.', emoji: '🪵', group: 'Updates' },
+        { text: 'Service status', link: '/status', detail: 'Service health and maintenance.', emoji: '🛰️', group: 'Updates' },
+        { text: 'Support & requests', link: '/reports/', detail: 'Get a hand. Share an idea.', emoji: '💬', group: 'Support' },
       ]
       const staffNavigationItems = [
-        { text: 'Command center', link: '/staff/', detail: 'Playbooks and shift tools.', icon: 'M3 4h18v16H3zM3 9h18M9 9v11' },
-        { text: 'Staff Dashboard', link: '/admin/', detail: 'Customer access and operations.', icon: 'M4 4h16v16H4zM7 8h10M7 12h10' },
-        { text: 'Ticket queue', link: '/admin/#tickets', detail: 'Support, trials, updates and status.', icon: 'M4 4h16v12H9l-5 5zM8 8h8' },
-        { text: 'Plugin playbooks', link: '/staff/?category=Plugin%20playbooks', detail: 'Product-specific support references.', icon: 'm12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8' },
-        { text: 'Developer desk', link: '/staff/?category=Developer%20desk', detail: 'Integration and build guidance.', icon: 'm8 6-6 6 6 6M16 6l6 6-6 6' },
-        { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', icon: 'M4 12h16M14 6l6 6-6 6' },
+        { text: 'Command center', link: '/staff/', detail: 'Playbooks and shift tools.', emoji: '🎮', group: 'Operations' },
+        { text: 'Staff Dashboard', link: '/admin/', detail: 'Customer access and operations.', emoji: '🛡️', group: 'Operations' },
+        { text: 'Ticket queue', link: '/admin/#tickets', detail: 'Support, trials, updates and status.', emoji: '🎫', group: 'Operations' },
+        { text: 'Plugin playbooks', link: '/staff/?category=Plugin%20playbooks', detail: 'Product-specific support references.', emoji: '📘', group: 'Playbooks' },
+        { text: 'Developer desk', link: '/staff/?category=Developer%20desk', detail: 'Integration and build guidance.', emoji: '⚙️', group: 'Playbooks' },
+        { text: 'Exit staff area', link: '/', detail: 'Return to the public website.', emoji: '🚪', group: 'Playbooks' },
       ]
       let studioMotion: ReturnType<typeof createStudioMotion> | undefined
       let siteChrome: ReturnType<typeof createSiteChrome> | undefined
@@ -525,7 +525,7 @@ export default {
           h('nav', { class: 'studio-breadcrumbs', 'aria-label': 'Breadcrumb' }, [
           h('a', { href: '/' }, 'Lumen'),
           h('span', { 'aria-hidden': 'true' }, '/'),
-          h('a', { href: '/docs/' }, 'Guidebook'),
+          h('a', { href: '/docs/' }, 'Docs'),
           h('span', { 'aria-hidden': 'true' }, '/'),
           h('span', { 'aria-current': 'page' }, page.value.title),
           ]),
@@ -666,23 +666,34 @@ export default {
                 h('small', isStaff.value ? 'LUMEN STAFF CENTER' : 'THE LUMEN WORKSPACE'),
                 h('strong', isStaff.value ? 'Your next operation.' : 'Where would you like to go?'),
               ]),
-              ...(isStaff.value ? staffNavigationItems : topNavigationItems).map((item, index) =>
-                h('a', {
-                  class: 'lumen-nav-menu-link',
-                  href: item.link,
-                  'aria-current': currentPath.value.startsWith(item.link) ? 'page' : undefined,
-                  style: { '--menu-index': index },
-                  onClick: () => { navMenuOpen.value = false },
-                }, [
-                  h('span', { class: 'studio-menu-icon', 'aria-hidden': 'true' }, [
-                    h('svg', { viewBox: '0 0 24 24' }, [h('path', { d: item.icon })]),
+              h('div', { class: 'lumen-nav-dropdown-groups' },
+                Array.from(
+                  (isStaff.value ? staffNavigationItems : topNavigationItems).reduce((groups, item) => {
+                    if (!groups.has(item.group)) groups.set(item.group, [] as typeof topNavigationItems)
+                    groups.get(item.group)!.push(item)
+                    return groups
+                  }, new Map<string, typeof topNavigationItems>()),
+                ).map(([groupName, items], groupIndex) =>
+                  h('div', { class: 'lumen-nav-dropdown-group', style: { '--group-index': groupIndex } }, [
+                    h('p', { class: 'lumen-nav-dropdown-group-label' }, groupName),
+                    ...items.map((item, index) =>
+                      h('a', {
+                        class: 'lumen-nav-menu-link',
+                        href: item.link,
+                        'aria-current': currentPath.value.startsWith(item.link) ? 'page' : undefined,
+                        style: { '--menu-index': index },
+                        onClick: () => { navMenuOpen.value = false },
+                      }, [
+                        h('span', { class: 'studio-menu-icon studio-menu-emoji', 'aria-hidden': 'true' }, item.emoji),
+                        h('span', { class: 'studio-menu-copy' }, [
+                          h('strong', item.text),
+                          h('small', item.detail),
+                        ]),
+                        h('span', { class: 'studio-menu-arrow', 'aria-hidden': 'true' }, '↗'),
+                      ]),
+                    ),
                   ]),
-                  h('span', { class: 'studio-menu-copy' }, [
-                    h('strong', item.text),
-                    h('small', item.detail),
-                  ]),
-                  h('span', { class: 'studio-menu-arrow', 'aria-hidden': 'true' }, '↗'),
-                ]),
+                ),
               ),
               !isStaff.value && h('div', { class: 'studio-menu-footer' }, [
                 h('a', {
