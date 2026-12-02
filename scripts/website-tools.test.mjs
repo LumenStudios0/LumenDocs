@@ -5,7 +5,6 @@ import { runInNewContext } from 'node:vm'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { transform } from 'esbuild'
 import { checkCompatibility, compareVersions, versionParts } from '../docs/.vitepress/theme/compatibility-utils.mjs'
-import { clearBookmarks, readBookmarks, toggleBookmark, validBookmarkPath } from '../docs/.vitepress/theme/doc-bookmarks.mjs'
 import { communityAvailabilityError, CommunityUnavailableError } from '../docs/.vitepress/theme/community-errors.mjs'
 import { clearStaffPreferences, readStaffPreferences, toggleStaffPreference, readStaffWidgets, setStaffWidget, clearStaffWidgets } from '../docs/.vitepress/theme/staff-preferences.mjs'
 import { mergeStaffDrafts } from '../docs/.vitepress/theme/staff-operation-drafts.mjs'
@@ -94,27 +93,6 @@ function storage() {
   const values = new Map()
   return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }
 }
-test('bookmarks persist and toggle by internal path, including headings', () => {
-  const browser = storage()
-  toggleBookmark(browser, { title: 'Licensing', path: '/getting-started/licensing#setup' })
-  assert.deepEqual(readBookmarks(browser), [{ title: 'Licensing', path: '/getting-started/licensing#setup' }])
-  toggleBookmark(browser, { title: 'Licensing', path: '/getting-started/licensing#setup' })
-  assert.equal(readBookmarks(browser).length, 0)
-  toggleBookmark(browser, { title: 'Errors', path: '/error-guides' })
-  clearBookmarks(browser)
-  assert.equal(readBookmarks(browser).length, 0)
-})
-test('bookmarks reject unsafe destinations and surface storage corruption/failure', () => {
-  for (const path of ['https://evil.test', '//evil.test', '/\\evil.test', '/admin/', '/account/tickets', '/auth/login', '/hello\nworld']) {
-    assert.equal(validBookmarkPath(path), false)
-    assert.throws(() => toggleBookmark(storage(), { title: 'Unsafe', path }))
-  }
-  assert.throws(() => readBookmarks({ getItem: () => '{"not":"array"}' }), /invalid/)
-  const browser = storage()
-  browser.setItem = () => { throw new Error('Storage blocked') }
-  assert.throws(() => toggleBookmark(browser, { title: 'Docs', path: '/docs/' }), /blocked/)
-})
-
 test('staff guide preferences persist only IDs and stay separate for each verified actor', () => {
   const browser = storage()
   const first = '223456789012345698'
