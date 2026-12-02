@@ -84,7 +84,14 @@
 }
 
 .VPNavBar .content-body {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
   background: transparent;
+}
+
+.VPNavBar .VPNavBarSearch {
+  flex-shrink: 0;
 }
 
 .VPNav:has(.lumen-nav-menu-panel, .lumen-account-menu, .lumen-notification-panel) {
@@ -1597,9 +1604,34 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
   .lumen-track-lantern { top: 48%; opacity: 0.7; }
 }
 
+.VPNavBar .container {
+  display: flex;
+  align-items: center;
+}
+
+.VPNavBarTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.VPNavBar .content {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .VPNavBarTitle .title {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
   font-weight: 700;
   letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.VPNavBarTitle .title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .VPNavBarTitle img.logo {
@@ -2069,8 +2101,9 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
 
 @media (max-width: 640px) {
   .VPNavBar .content-body { backdrop-filter: none; }
-  .lumen-nav-menu-label,
-  .lumen-nav-menu-chevron { display: none; }
+  .lumen-nav-menu-label { display: none; }
+  .lumen-nav-menu-button { min-width: 34px; padding: 0 8px; gap: 4px; }
+  .lumen-nav-menu-chevron { flex-basis: 10px; width: 10px; height: 10px; }
   .lumen-nav-menu-panel { position: fixed; top: calc(var(--vp-nav-height) + 8px); left: 12px; right: 12px; width: auto; grid-template-columns: 1fr; }
   .lumen-nav-menu-link { padding: 10px; }
 }
