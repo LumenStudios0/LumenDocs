@@ -330,7 +330,7 @@ onUnmounted(() => {
 .claim-role-timer { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--vp-c-text-2); }
 .claim-role-timer b { font-variant-numeric: tabular-nums; color: var(--vp-c-text-1); font-size: 14px; }
 .claim-role-timer i { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 8px #4ade80; animation: claim-role-pulse 1.6s ease-in-out infinite; }
-.claim-role-button { padding: 8px 14px; border: 0; border-radius: 10px; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; background: linear-gradient(135deg, #7c3aed, #c026d3); box-shadow: 0 6px 18px rgb(168 85 247 / 35%); transition: transform .15s, filter .15s; }
+.claim-role-button { padding: 8px 14px; border: 0; border-radius: 10px; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; background: linear-gradient(135deg, #7c3aed, var(--lumen-accent-blue-strong)); box-shadow: 0 6px 18px rgb(63 141 255 / 30%); transition: transform .15s, filter .15s; }
 .claim-role-button:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.1); }
 .claim-role-button:disabled { opacity: .6; cursor: progress; }
 .claim-role-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

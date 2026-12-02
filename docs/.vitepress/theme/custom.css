@@ -8,6 +8,10 @@
   --vp-button-brand-bg: #7b3ff2;
   --vp-button-brand-hover-bg: #6b32df;
   --vp-button-brand-active-bg: #5927c2;
+  /* Blue hint accent — used sparingly alongside the purple brand for highlights, glows and the hero sphere. */
+  --lumen-accent-blue: #3f8dff;
+  --lumen-accent-blue-soft: rgba(63, 141, 255, 0.14);
+  --lumen-accent-blue-strong: #2563eb;
   --lumen-card-bg: #fff;
   --lumen-card-border: rgba(44, 30, 66, 0.12);
   --lumen-card-hover: rgba(123, 63, 242, 0.46);
@@ -264,23 +268,26 @@ html:not(.dark) .lumen-shooting-star {
   --vp-c-brand-2: #956cff;
   --vp-c-brand-3: #7b3ff2;
   --vp-c-brand-soft: rgba(123, 63, 242, 0.16);
-  --vp-c-bg: #0d0a14;
-  --vp-c-bg-alt: #110d19;
-  --vp-c-bg-elv: #17121f;
-  --vp-c-bg-soft: #17121f;
+  --vp-c-bg: #07060b;
+  --vp-c-bg-alt: #0a0810;
+  --vp-c-bg-elv: #110d19;
+  --vp-c-bg-soft: #110d19;
   --vp-c-divider: rgba(185, 164, 220, 0.12);
-  --vp-c-gutter: #0d0a14;
+  --vp-c-gutter: #07060b;
   --vp-c-text-1: #f5f0ff;
   --vp-c-text-2: #b6adc5;
   --vp-c-text-3: #877d98;
-  --lumen-card-bg: linear-gradient(145deg, rgba(25, 19, 36, 0.96), rgba(17, 13, 25, 0.96));
+  --lumen-accent-blue: #5ec4ff;
+  --lumen-accent-blue-soft: rgba(94, 196, 255, 0.16);
+  --lumen-accent-blue-strong: #3f8dff;
+  --lumen-card-bg: linear-gradient(145deg, rgba(20, 15, 30, 0.96), rgba(10, 8, 16, 0.96));
   --lumen-card-border: rgba(185, 164, 220, 0.14);
   --lumen-card-hover: rgba(156, 115, 255, 0.52);
   --lumen-card-muted: #b6adc5;
   --lumen-card-kicker: #a986ff;
   --lumen-card-link: #c0a3ff;
   --lumen-nav-title: #f5f0ff;
-  --lumen-feature-bg: linear-gradient(145deg, rgba(25, 19, 36, 0.92), rgba(17, 13, 25, 0.92));
+  --lumen-feature-bg: linear-gradient(145deg, rgba(20, 15, 30, 0.92), rgba(10, 8, 16, 0.92));
 }
 
 body {
@@ -296,8 +303,8 @@ body {
 
 .dark body {
   background-image:
-    radial-gradient(ellipse at 8% 18%, rgba(91, 43, 171, 0.16), transparent 38%),
-    radial-gradient(ellipse at 92% 64%, rgba(65, 36, 123, 0.14), transparent 42%);
+    radial-gradient(ellipse at 8% 18%, rgba(91, 43, 171, 0.18), transparent 38%),
+    radial-gradient(ellipse at 92% 64%, rgba(63, 141, 255, 0.10), transparent 42%);
   background-attachment: fixed, fixed;
   background-repeat: no-repeat;
   background-size: cover;
@@ -4395,7 +4402,7 @@ html.lumen-music-animations-off .lumen-track-visuals * {
 .studio-shell .VPSidebarItem.level-1.is-active > .item { border-color: rgb(149 108 255 / 20%); background: var(--vp-c-brand-soft); }
 .studio-shell .VPSidebarItem.level-1.is-active > .item > .link { color: var(--vp-c-brand-1); }
 .studio-shell .VPSidebarItem.level-1.is-active > .item > .link::before { opacity: 1; }
-.studio-shell .VPSidebarItem.level-1.is-active > .item::after { content: ""; align-self: center; width: 5px; height: 5px; margin-right: 12px; flex-shrink: 0; border-radius: 50%; background: var(--vp-c-brand-1); }
+.studio-shell .VPSidebarItem.level-1.is-active > .item::after { content: ""; align-self: center; width: 5px; height: 5px; margin-right: 12px; flex-shrink: 0; border-radius: 50%; background: var(--lumen-accent-blue); box-shadow: 0 0 6px var(--lumen-accent-blue-soft); }
 .studio-sidebar-help { display: grid; gap: 6px; margin: 22px -10px 0; padding: 16px; border: 1px solid var(--lumen-card-border); border-radius: 12px; background: radial-gradient(ellipse at top left, var(--vp-c-brand-soft), transparent 85%); }
 .studio-sidebar-help-icon { display: grid; width: 25px; height: 25px; margin-bottom: 5px; place-items: center; border: 1px solid var(--lumen-card-border); border-radius: 7px; color: var(--vp-c-brand-1); font-size: 12px; }
 .studio-sidebar-help strong { font-size: 11px; font-weight: 600; line-height: 1.6; }

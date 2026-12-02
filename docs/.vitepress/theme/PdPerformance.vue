@@ -5,11 +5,13 @@ import { accountRequest } from './licensing-api'
 
 type World = { n: string; e: number; c: number; p: number; vd: number; sd: number }
 type Pregen = { world: string; percent: number; done: number; total: number; generated: number; paused: boolean; radius: number; finished: boolean }
+type MaintenanceState = { enabled: boolean; endsAt: number; reason: string; allowedCount: number }
 type Live = {
   mspt: number; tps: number[]; stage: number; shield: string; players: number; maxPlayers: number; entities: number; chunks: number
   worlds: World[]; memUsedMb: number; memMaxMb: number; memAfterGc: number; cpus: number; uptimeS: number; pregen: Pregen | null
   clocks: string[]; villagersThrottled: number; loweredView: number; spikes: { at: number; peak: number; seconds: number }[]
   features: Record<string, boolean>; licensed: boolean; license: string; core: string; engine: string; performanceActions: boolean
+  maintenance: MaintenanceState
 }
 type Point = { t: number; mspt: number | null; peak: number | null; tps: number | null; players: number | null; entities: number | null; chunks: number | null; mem: number | null; memMax: number | null; stage: number | null }
 type Summary = { avgMspt: number | null; peakMspt: number | null; minTps: number | null; peakPlayers: number | null; shieldMinutes: number | null; minutes: number | null }
@@ -32,6 +34,11 @@ const recent = ref<number[]>([])
 const pregenWorld = ref('')
 const pregenRadius = ref(5000)
 const busy = ref(false)
+const maintTime = ref('')
+const maintReason = ref('')
+const maintPlayer = ref('')
+const nowTick = ref(Date.now())
+let nowTimer: number | undefined
 let liveTimer: number | undefined
 let historyTimer: number | undefined
 
@@ -51,6 +58,7 @@ const FEATURES: { key: string; name: string; text: string }[] = [
   { key: 'projectiles', name: 'Projectile cleanup', text: 'Removes old arrows and stuck projectiles.' },
   { key: 'tntLimit', name: 'Explosion limiter', text: 'Caps primed TNT per chunk so cannons cannot stall the tick.' },
   { key: 'memoryAlerts', name: 'Memory watchdog', text: 'Alerts staff when the heap stays full after garbage collection.' },
+  { key: 'hopperThrottle', name: 'Load-adaptive hopper throttle', text: 'Stretches hopper transfer timing under load, back to normal the moment it drops.' },
 ]
 
 const msptTone = (value: number | null | undefined) => (value == null ? '' : value >= 50 ? 'bad' : value >= 40 ? 'hot' : value >= 30 ? 'warn' : 'ok')
@@ -87,16 +95,30 @@ function tips(value: Live | null): string[] {
   const dense = worlds.value.find(world => world.c > 50 && world.e / world.c > 25)
   if (dense) out.push(`${dense.n} averages ${Math.round(dense.e / dense.c)} entities per loaded chunk. Per-chunk mob caps or a cleanup usually help.`)
   if (!value.features.lagShield && value.licensed) out.push('Lag Shield is off. Turn it on in centurion-control.yml so the server protects itself during spikes.')
-  if (!value.licensed) out.push(`Centurion's license is not active (${value.license}), so its optimizations are paused. Check license-key in config/centurion-control.yml.`)
+  if (!value.licensed) out.push(`Centurion's license is not active (${value.license}), so everything — optimizations, maintenance mode and server settings — is paused. Get your license at discord.gg/lumenstudios or lumenstudio.fyi.`)
   return out
 }
 const advice = computed(() => tips(live.value))
+
+// ---- maintenance mode ----
+const maintenanceOn = computed(() => live.value?.maintenance?.enabled ?? false)
+const maintenanceLeft = computed(() => {
+  const m = live.value?.maintenance
+  if (!m || !m.enabled) return ''
+  if (m.endsAt <= 0) return 'No ETA given'
+  const remaining = m.endsAt - nowTick.value
+  if (remaining <= 0) return 'Ending now'
+  const s = Math.floor(remaining / 1000)
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m2 = Math.floor((s % 3600) / 60), sec = s % 60
+  return [d && `${d}d`, (h || d) && `${h}h`, (m2 || h || d) && `${m2}m`, `${sec}s`].filter(Boolean).join(' ') + ' left'
+})
 
 // ---- test mode: simulates a Centurion server entirely in the browser, no API calls ----
 let mockTimer: number | undefined
 let mockStartedAt = Date.now()
 let openSpike: { at: number; peak: number; seconds: number } | null = null
 const mockState = { mspt: 24, players: 7, entities: 2400, chunks: 310, memUsedMb: 2800, spikeUntil: 0 }
+const mockMaintenance = ref<MaintenanceState>({ enabled: false, endsAt: 0, reason: '', allowedCount: 0 })
 const mockPregen = ref<Pregen | null>(null)
 const mockSpikes = ref<{ at: number; peak: number; seconds: number }[]>([])
 const historyBuffer: Point[] = []
@@ -192,10 +214,11 @@ function tickMock() {
     villagersThrottled: Math.max(0, Math.round(mockState.players * 1.4)),
     loweredView: stageNow >= 1 ? Math.max(1, mockState.players - 1) : 0,
     spikes: mockSpikes.value,
-    features: { lagShield: true, villagers: true, itemMerge: true, redstoneClocks: true, mobCaps: true, viewDistance: true, projectiles: true, tntLimit: true, memoryAlerts: true },
+    features: { lagShield: true, villagers: true, itemMerge: true, redstoneClocks: true, mobCaps: true, viewDistance: true, projectiles: true, tntLimit: true, memoryAlerts: true, hopperThrottle: true },
     licensed: true, license: 'valid (test mode)',
     core: '1.3.0', engine: 'Paper 1.21.11 (Centurion)',
     performanceActions: true,
+    maintenance: mockMaintenance.value,
   }
   liveAt.value = now
   fresh.value = true
@@ -237,7 +260,36 @@ function runMockAction(action: string, extra: Record<string, unknown>): string {
   }
   if (action === 'clear_items') return `Removed ${Math.floor(Math.random() * 60)} ground items older than 5 minutes (simulated).`
   if (action === 'clear_projectiles') return `Removed ${Math.floor(Math.random() * 20)} old projectiles (simulated).`
+  if (action === 'maintenance_start') {
+    const ms = parseMockDuration(String(extra.time || ''))
+    mockMaintenance.value = { enabled: true, endsAt: ms < 0 ? 0 : Date.now() + ms, reason: String(extra.reason || ''), allowedCount: mockMaintenance.value.allowedCount }
+    return `Maintenance mode is now ON (simulated)${ms < 0 ? ', no ETA.' : `, ends in ${Math.round(ms / 60000)}m.`}`
+  }
+  if (action === 'maintenance_stop') {
+    mockMaintenance.value = { enabled: false, endsAt: 0, reason: '', allowedCount: mockMaintenance.value.allowedCount }
+    return 'Maintenance mode is now OFF (simulated).'
+  }
+  if (action === 'maintenance_allow_add') {
+    mockMaintenance.value = { ...mockMaintenance.value, allowedCount: mockMaintenance.value.allowedCount + 1 }
+    return `${extra.player} can now join during maintenance (simulated).`
+  }
+  if (action === 'maintenance_allow_remove') {
+    mockMaintenance.value = { ...mockMaintenance.value, allowedCount: Math.max(0, mockMaintenance.value.allowedCount - 1) }
+    return `${extra.player} was removed from the allowed list (simulated).`
+  }
   return 'Unknown action.'
+}
+
+// Mirrors Maintenance.parseDuration on the plugin side, for the test-mode simulation only.
+function parseMockDuration(raw: string): number {
+  if (!raw) return -1
+  if (/^\d+$/.test(raw)) return Number(raw) * 60000
+  let total = 0
+  for (const [, n, unit] of raw.toLowerCase().matchAll(/(\d+)([dhms])/g)) {
+    const value = Number(n)
+    total += unit === 'd' ? value * 86400000 : unit === 'h' ? value * 3600000 : unit === 'm' ? value * 60000 : value * 1000
+  }
+  return total || -1
 }
 
 async function loadLive() {
@@ -284,6 +336,12 @@ async function run(action: string, extra: Record<string, unknown> = {}, confirmT
 }
 const startPregen = () => run('pregen_start', { world: pregenWorld.value, radius: Number(pregenRadius.value) },
   `Pre-generate ${pregenWorld.value} out to ${Number(pregenRadius.value).toLocaleString()} blocks from the world border center? It pauses on its own while the server is busy.`)
+
+const startMaintenance = () => run('maintenance_start', { time: maintTime.value.trim(), reason: maintReason.value.trim() },
+  maintenanceOn.value ? 'Maintenance mode is already on. Replace the current timer and reason with this one?' : '')
+const stopMaintenance = () => run('maintenance_stop', {}, 'Turn maintenance mode off? Players will be able to join normally again.')
+const addMaintAllowed = () => { if (maintPlayer.value.trim()) { run('maintenance_allow_add', { player: maintPlayer.value.trim() }); maintPlayer.value = '' } }
+const removeMaintAllowed = () => { if (maintPlayer.value.trim()) { run('maintenance_allow_remove', { player: maintPlayer.value.trim() }); maintPlayer.value = '' } }
 
 // ---- tiny SVG line charts (no chart library) ----
 const W = 640
@@ -349,6 +407,7 @@ watch(() => props.base, () => {
   if (props.testMode) { mockStartedAt = Date.now(); startMock() } else { loadLive(); loadHistory() }
 })
 onMounted(() => {
+  nowTimer = window.setInterval(() => { nowTick.value = Date.now() }, 1000)
   if (props.testMode) {
     startMock()
     return
@@ -358,7 +417,7 @@ onMounted(() => {
   liveTimer = window.setInterval(() => { if (!document.hidden) loadLive() }, 4000)
   historyTimer = window.setInterval(() => { if (!document.hidden) loadHistory() }, 60000)
 })
-onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(historyTimer); window.clearInterval(mockTimer) })
+onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(historyTimer); window.clearInterval(mockTimer); window.clearInterval(nowTimer) })
 </script>
 
 <template>
@@ -373,6 +432,13 @@ onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(hi
     </div>
 
     <template v-else>
+      <div v-if="maintenanceOn" class="cp-card cp-maint-banner">
+        <p class="cp-kicker">Maintenance mode</p>
+        <strong>Server is closed to the public &mdash; {{ maintenanceLeft }}</strong>
+        <p v-if="live.maintenance.reason">{{ live.maintenance.reason }}</p>
+        <small>{{ live.maintenance.allowedCount }} player(s) individually allowed in &middot; operators can always join</small>
+      </div>
+
       <div class="cp-top">
         <div class="cp-card cp-health" :class="healthTone">
           <svg viewBox="0 0 100 100" class="cp-ring" aria-hidden="true">
@@ -527,6 +593,27 @@ onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(hi
       </div>
 
       <div v-if="canManage" class="cp-card">
+        <div class="cp-head"><h2>Maintenance mode</h2>
+          <span class="cp-badge" :class="maintenanceOn ? 'bad' : 'ok'">{{ maintenanceOn ? 'ON' : 'OFF' }}</span>
+        </div>
+        <p v-if="!live.licensed" class="cp-muted"><strong>Centurion's license is not active</strong>, so maintenance mode can't be started. Get a license at discord.gg/lumenstudios or lumenstudio.fyi.</p>
+        <p v-if="maintenanceOn" class="cp-muted">{{ maintenanceLeft }}{{ live.maintenance.reason ? ' — ' + live.maintenance.reason : '' }}. Starting it again below replaces the current timer and reason.</p>
+        <p v-else class="cp-muted">Kicks everyone except operators and the allowed list below, with a live countdown on the join screen. Leave the time blank to stay closed until you turn it off.</p>
+        <form class="cp-form" @submit.prevent="startMaintenance">
+          <input v-model="maintTime" placeholder="10m, 1h30m, 2d (optional)" maxlength="16" />
+          <input v-model="maintReason" placeholder="Reason shown to players (optional)" maxlength="200" style="flex: 1; min-width: 180px" />
+          <button :disabled="busy || !live.performanceActions || !live.licensed">{{ maintenanceOn ? 'Update' : 'Start' }}</button>
+          <button v-if="maintenanceOn" type="button" class="danger" :disabled="busy || !live.performanceActions || !live.licensed" @click="stopMaintenance">Turn off</button>
+        </form>
+        <div class="cp-form" style="margin-top: 10px">
+          <input v-model="maintPlayer" placeholder="Player name" maxlength="16" />
+          <button type="button" :disabled="busy || !live.performanceActions || !live.licensed" @click="addMaintAllowed">Allow during maintenance</button>
+          <button type="button" :disabled="busy || !live.performanceActions || !live.licensed" @click="removeMaintAllowed">Remove</button>
+        </div>
+        <small class="cp-muted">{{ live.maintenance.allowedCount }} player(s) individually allowed in right now.</small>
+      </div>
+
+      <div v-if="canManage" class="cp-card">
         <div class="cp-head"><h2>Quick actions</h2><small class="cp-muted" v-if="!live.performanceActions">Turned off on this server (<code>dashboard.remote-actions.performance</code>).</small></div>
         <div class="cp-actions">
           <button :disabled="busy || !live.performanceActions" @click="run('clear_items', {}, 'Remove ground items older than 5 minutes in every world?')">Clear old ground items</button>
@@ -596,6 +683,10 @@ onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(hi
 .cp-bar.small { width: 90px; margin: 0; }
 .cp-bar.big { height: 22px; margin: 10px 0 6px; }
 .cp-bar.big span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+.cp-maint-banner { border-color: rgb(200 16 46 / 55%); background: linear-gradient(100deg, rgb(155 17 30 / 30%), rgb(90 8 16 / 12%)); }
+.cp-maint-banner strong { display: block; font-size: 17px; color: #fff; margin: 2px 0 4px; }
+.cp-maint-banner p { margin: 0 0 4px; font-size: 13px; color: var(--vp-c-text-2); }
+.cp-maint-banner small { color: var(--vp-c-text-3); font-size: 12px; }
 .cp-advice ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; color: var(--vp-c-text-2); }
 .cp-advice { border-color: rgb(212 160 23 / 40%); background: linear-gradient(100deg, rgb(155 17 30 / 22%), rgb(212 160 23 / 6%)); }
 .cp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }

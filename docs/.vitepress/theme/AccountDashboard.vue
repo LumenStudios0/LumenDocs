@@ -75,7 +75,7 @@ const destinations = [
 
 <style scoped>
 .customer-workspace { margin: 0 auto; max-width: 1168px; padding: 32px clamp(16px, 3vw, 32px) 60px; }
-.customer-hero { position: relative; overflow: hidden; padding: clamp(26px, 5vw, 48px); border: 1px solid #9a6bf344; border-radius: 24px; background: radial-gradient(ellipse at 100% 0, #7b3ff22a, transparent 60%), var(--vp-c-bg-soft); }
+.customer-hero { position: relative; overflow: hidden; padding: clamp(26px, 5vw, 48px); border: 1px solid #9a6bf344; border-radius: 24px; background: radial-gradient(ellipse at 100% 0, #7b3ff22a, transparent 60%), radial-gradient(ellipse at 0% 100%, var(--lumen-accent-blue-soft), transparent 55%), var(--vp-c-bg-soft); }
 .customer-eyebrow { position: relative; color: var(--vp-c-brand-1); font-size: .65rem; font-weight: 750; letter-spacing: .12em; }
 .customer-hero h1 { position: relative; margin: 22px 0 16px; font-size: clamp(2.1rem, 5vw, 3.8rem); line-height: 1.06; letter-spacing: -.055em; }
 .customer-hero h1 span { color: var(--vp-c-brand-1); }
@@ -84,7 +84,7 @@ const destinations = [
 .customer-hero > a.customer-loyalty-badge { margin-right: 10px; padding: 0; background: transparent; color: var(--vp-c-brand-1); }
 .customer-hero-orbit { position: absolute; right: -55px; top: -50px; display: grid; width: 270px; height: 270px; place-items: center; border: 1px solid #9a6bf333; border-radius: 50%; box-shadow: 0 0 0 36px #9a6bf30a, 0 0 0 72px #9a6bf308; transform: rotateX(35deg) rotateY(-25deg); }
 .customer-hero-orbit::before, .customer-hero-orbit::after { content: ""; position: absolute; inset: -36px; border: 2px solid transparent; border-top-color: #a77bff80; border-bottom-color: #a77bff40; border-radius: 50%; animation: customer-access-trace 16s linear infinite; }
-.customer-hero-orbit::after { inset: -72px; animation-direction: reverse; animation-duration: 24s; opacity: .5; }
+.customer-hero-orbit::after { inset: -72px; animation-direction: reverse; animation-duration: 24s; opacity: .5; border-top-color: var(--lumen-accent-blue); border-bottom-color: color-mix(in srgb, var(--lumen-accent-blue) 40%, transparent); }
 .customer-hero-orbit span { padding: 22px; border: 1px solid #9a6bf344; border-radius: 24px; background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); font-size: 2rem; font-weight: 800; transform: rotate(12deg); opacity: .5; }
 .customer-destinations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .customer-tools-heading { border: 0; font-size: 1.3rem; margin: 28px 0 12px; }

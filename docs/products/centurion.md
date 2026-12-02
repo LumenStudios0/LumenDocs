@@ -15,12 +15,14 @@ Centurion is a Paper-based server jar. On top of the engine it bundles two plugi
 - **Projectile cleanup**: removes stuck and old projectiles.
 - **Per-player view distance**: lowers it for high-ping players and while the server is under load.
 - **Memory watchdog**: alerts staff when the heap stays full even after garbage collection. `/ct memory` gives JVM flag advice.
+- **Load-adaptive hopper throttle**: stretches the gap between hopper transfers whenever Lag Shield is above Normal — large sorting/farm hopper lines are one of the most common tick-time sinks — then snaps straight back to full speed once load drops.
 - **Chunk pre-generator**: `/ct pregen` saves its progress, resumes where it stopped and pauses itself while MSPT is high.
+- **Maintenance mode**: `/maintenance [time] [reason]` closes the server to everyone except operators and an allowed list, with a live countdown on the join screen. `/maintenance off` ends it early; `/maintenance <player> add|remove` manages who can still join. The same controls are on the web dashboard's Performance tab, and the state survives a restart.
 - **Built-in security (CenturionGuard)**: movement, combat, xray and exploit checks, reports, ban waves and alerts. These checks back off automatically whenever Centurion measures lag.
 
 ## License key
 
-Put your key in `config/centurion-control.yml`:
+No key, no features — get one at **discord.gg/lumenstudios** or **lumenstudio.fyi**, then put it in `config/centurion-control.yml`:
 
 ```yaml
 license-key: 'YOUR-KEY'
@@ -28,7 +30,7 @@ license-key: 'YOUR-KEY'
 
 Then run `/ct reload`. CenturionGuard uses the same key when its own `license-key` is left empty.
 
-Until the key validates, only the monitoring commands work: `/ct`, `/ct status`, `/ct tps`, `/ct history`, `/ct spikes` and `/ct reload`.
+Until the key validates, nothing Centurion adds is on — no performance optimizations, no `/maintenance`, no server settings tab — in-game or on the dashboard. Only a handful of monitoring/setup commands still respond so you can check status and apply a key: `/ct`, `/ct status`, `/ct tps`, `/ct history`, `/ct spikes`, `/ct doctor`, `/ct report` and `/ct reload`. Everything else replies with where to get a license: Discord (discord.gg/lumenstudios) or lumenstudio.fyi.
 
 ## Web dashboard
 
@@ -51,6 +53,17 @@ Centurion has its own dashboard on lumenstudio.fyi, in Centurion's crimson and i
 - **Quick actions**: clear old ground items, clear stuck projectiles, or ask for a garbage collection. Every action is logged with who ran it.
 
 Performance actions need the **Run pre-gen & performance actions** permission (`perf.manage`) on the dashboard. The server can turn them off with `dashboard.remote-actions.performance: false` in CenturionGuard's `config.yml`.
+
+### Server settings tab
+
+A direct editor for the server, applied live with no restart:
+
+- **World basics**: PvP, whitelist and difficulty.
+- **Hopper transfer speed**: server default, Instant (1 tick), 5 ticks, 10 ticks, or a custom tick count — plus the automatic "throttle further under load" floor from the Performance tab.
+- **Mob caps**: per-chunk limits for monsters, animals, water mobs and ambient mobs.
+- **Mob spawning &amp; world rules**: around 25 vanilla game rules as toggles and number fields — mob spawning, traders, patrols, phantoms, fire spread, mob griefing, the daylight and weather cycles, keep inventory, fall/fire/drowning/freeze damage, raids, random tick speed, spawn radius, entity cramming, sleep percentage and more — applied to every loaded world the moment you change them.
+
+Every control on this tab — PvP, whitelist, difficulty, the game rules, hopper speed and mob caps — needs an active Centurion license, same as the rest of the Performance tab; without one the fields are read-only. Changes use the same `perf.manage` permission and action log as the Performance tab's quick actions.
 
 The live map, alerts, incidents, reports, modules, ban waves, roles and trusted users work the same way as on the [Gladiator dashboard](/products/gladiator#web-dashboard-lumenstudio-fyi).
 

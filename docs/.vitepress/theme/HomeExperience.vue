@@ -2,9 +2,110 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 
 const experienceRoot = ref<HTMLElement | null>(null)
+const sphereCanvas = ref<HTMLCanvasElement | null>(null)
 let motionPreference: MediaQueryList | undefined
 let pointerFrame = 0
 let scrollFrame = 0
+let stopSphere: (() => void) | undefined
+
+// Animated point-cloud sphere for the hero — purple-to-blue gradient over near-black, echoing the
+// "main purple, hints of blue and black" brand direction. Pure Canvas 2D, no dependency.
+function startHeroSphere(canvas: HTMLCanvasElement): () => void {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return () => {}
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  let width = 0
+  let height = 0
+  let frameId = 0
+  let time = 0
+  const reduced = motionPreference?.matches ?? false
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect()
+    width = Math.max(1, Math.round(rect.width * dpr))
+    height = Math.max(1, Math.round(rect.height * dpr))
+    canvas.width = width
+    canvas.height = height
+  }
+  resize()
+  window.addEventListener('resize', resize)
+
+  const RINGS = 34
+  const PER_RING = 46
+  const points: Array<{ u: number; v: number }> = []
+  for (let i = 0; i < RINGS; i++) {
+    const u = (i / RINGS) * Math.PI * 2
+    for (let j = 0; j < PER_RING; j++) points.push({ u, v: (j / PER_RING) * Math.PI * 2 })
+  }
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+  function draw() {
+    if (!ctx) return
+    ctx.clearRect(0, 0, width, height)
+    const cx = width / 2
+    const cy = height / 2
+    const scaleBase = Math.min(width, height)
+    const mainRadius = scaleBase * 0.22
+    const tubeRadius = mainRadius * 0.46
+    const spin = time * 0.00035
+    const tilt = 0.55 + Math.sin(time * 0.00012) * 0.05
+
+    const projected = points.map(p => {
+      const wobble = Math.sin(spin * 2.2 + p.u * 3) * 0.18 + Math.cos(p.v * 2 - spin) * 0.06
+      const v = p.v + wobble
+      const ring = mainRadius + tubeRadius * Math.cos(v)
+      let x = ring * Math.cos(p.u)
+      let z = ring * Math.sin(p.u)
+      const y0 = tubeRadius * Math.sin(v)
+      const cosY = Math.cos(spin)
+      const sinY = Math.sin(spin)
+      const x1 = x * cosY - z * sinY
+      const z1 = x * sinY + z * cosY
+      const cosX = Math.cos(tilt)
+      const sinX = Math.sin(tilt)
+      const y1 = y0 * cosX - z1 * sinX
+      const z2 = y0 * sinX + z1 * cosX
+      const perspective = scaleBase * 1.6
+      const depthScale = perspective / (perspective + z2)
+      return {
+        x: cx + x1 * depthScale,
+        y: cy + y1 * depthScale,
+        depth: z2,
+        scale: depthScale,
+        mix: (Math.sin(v) + 1) / 2,
+      }
+    })
+    projected.sort((a, b) => a.depth - b.depth)
+    for (const p of projected) {
+      const size = Math.max(0.55, 1.9 * p.scale) * dpr
+      const alpha = Math.max(0.12, Math.min(0.95, p.scale - 0.15))
+      const r = lerp(94, 180, p.mix)
+      const g = lerp(196, 120, p.mix)
+      const b = 255
+      ctx.beginPath()
+      ctx.fillStyle = `rgba(${r.toFixed(0)}, ${g.toFixed(0)}, ${b}, ${alpha.toFixed(3)})`
+      ctx.arc(p.x, p.y, size, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  function tick() {
+    time += 16
+    draw()
+    frameId = requestAnimationFrame(tick)
+  }
+
+  if (reduced) {
+    draw()
+  } else {
+    tick()
+  }
+
+  return () => {
+    cancelAnimationFrame(frameId)
+    window.removeEventListener('resize', resize)
+  }
+}
 
 function syncSceneScroll() {
   cancelAnimationFrame(scrollFrame)
@@ -80,6 +181,7 @@ onMounted(() => {
   window.addEventListener('scroll', syncSceneScroll, { passive: true })
   syncMotionPreference()
   syncSceneScroll()
+  if (sphereCanvas.value) stopSphere = startHeroSphere(sphereCanvas.value)
 })
 
 onUnmounted(() => {
@@ -87,6 +189,7 @@ onUnmounted(() => {
   window.removeEventListener('scroll', syncSceneScroll)
   cancelAnimationFrame(pointerFrame)
   cancelAnimationFrame(scrollFrame)
+  stopSphere?.()
 })
 </script>
 
@@ -110,17 +213,8 @@ onUnmounted(() => {
       </div>
 
       <div class="engine-stage" aria-label="Lumen plugin engine illustration">
-        <div class="engine-art" aria-hidden="true">
-          <div class="engine-plane" />
-          <svg class="engine-wires" viewBox="0 0 520 520"><path d="M85 115H165L260 210L355 115H435M85 390H170L260 300L350 390H435" /><path class="engine-packet" d="M85 115H165L260 210L355 115H435M85 390H170L260 300L350 390H435" /></svg>
-          <div class="engine-halo engine-halo-one" /><div class="engine-halo engine-halo-two" />
-          <div class="engine-core">
-            <div class="engine-cube">
-              <span class="engine-face engine-front">L</span><span class="engine-face engine-back">L</span>
-              <span class="engine-face engine-left" /><span class="engine-face engine-right" />
-              <span class="engine-face engine-top" /><span class="engine-face engine-bottom" />
-            </div>
-          </div>
+        <div class="engine-art hero-sphere-wrap" aria-hidden="true">
+          <canvas ref="sphereCanvas" class="hero-sphere-canvas"></canvas>
           <span class="engine-coordinate engine-coordinate-top">LUMEN / PLUGIN ENGINE</span>
           <span class="engine-coordinate engine-coordinate-bottom">BUILT FOR YOUR NEXT WORLD</span>
           <div v-for="(plugin, index) in ['DUELS', 'SHARDS', 'ECONOMY', 'AUCTION']" :key="plugin" class="engine-module" :class="`engine-module-${index}`" :style="{ '--module': index }"><i /><span>{{ plugin }}</span><b>+</b></div>
@@ -387,6 +481,13 @@ onUnmounted(() => {
 .launch-actions { animation: engine-copy-reveal 900ms cubic-bezier(.16,1,.3,1) 420ms both; }
 .engine-stage { position: relative; min-width: 0; perspective: 1000px; animation: engine-stage-enter 1300ms cubic-bezier(.16,1,.3,1) 160ms both; }
 .engine-art { position: relative; aspect-ratio: 1; transform-style: preserve-3d; transform: rotateX(calc(var(--hero-y,0) * -10deg)) rotateY(calc(var(--hero-x,0) * 12deg)); transition: transform 500ms cubic-bezier(.16,1,.3,1); }
+.hero-sphere-wrap { display: flex; align-items: center; justify-content: center; }
+.hero-sphere-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 0 46px rgba(94, 196, 255, 0.22)) drop-shadow(0 0 90px rgba(123, 63, 242, 0.28));
+}
 .engine-plane { position: absolute; inset: 10%; border: 1px solid #a77bff30; background: linear-gradient(90deg,#a77bff12 1px,transparent 1px),linear-gradient(#a77bff12 1px,transparent 1px); background-size: 28px 28px; transform: rotateX(65deg) rotateZ(-35deg); border-radius: 30px; box-shadow: 0 0 90px #7b3ff220; }
 .engine-core { position: absolute; left: 50%; top: 45%; width: 124px; height: 124px; margin: -62px; transform-style: preserve-3d; transform: rotateX(-24deg) rotateY(-35deg); }
 .engine-cube { width: 100%; height: 100%; transform-style: preserve-3d; animation: engine-assemble 12s cubic-bezier(.65,0,.35,1) infinite; }

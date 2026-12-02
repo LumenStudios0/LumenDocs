@@ -188,7 +188,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.license-health { margin: 24px 0; padding: clamp(18px, 3vw, 30px); border: 1px solid var(--vp-c-divider); border-radius: 22px; background: radial-gradient(ellipse at 100% 0, #7b3ff21c, transparent 55%), var(--vp-c-bg-soft); }
+.license-health { margin: 24px 0; padding: clamp(18px, 3vw, 30px); border: 1px solid var(--vp-c-divider); border-radius: 22px; background: radial-gradient(ellipse at 100% 0, #7b3ff21c, transparent 55%), radial-gradient(ellipse at 0% 100%, var(--lumen-accent-blue-soft), transparent 55%), var(--vp-c-bg-soft); }
 .license-health header, .license-health footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .health-eyebrow { margin: 0 0 8px; color: var(--vp-c-brand-1); font-size: .65rem; font-weight: 750; letter-spacing: .12em; }
 .license-health h2 { margin: 0; padding: 0; border: 0; font-size: clamp(1.25rem, 3vw, 1.8rem); line-height: 1.2; letter-spacing: -.04em; }

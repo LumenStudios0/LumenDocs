@@ -7,6 +7,7 @@ import PdModules from './PdModules.vue'
 import PdBanWave from './PdBanWave.vue'
 import PdLinkGuide from './PdLinkGuide.vue'
 import PdPerformance from './PdPerformance.vue'
+import PdServerSettings from './PdServerSettings.vue'
 import { brandFor, provideBrand } from './dashboard-brand'
 import { TEST_SERVER_ID, installTestModeMock, uninstallTestModeMock, testModeServer } from './test-mode-mock'
 
@@ -28,6 +29,7 @@ type Action = { id: string; kind: string; payload: any; status: string; result: 
 const TAB_DEFS = [
   { name: 'Overview', icon: 'grid', perm: 'any', group: 'main' },
   { name: 'Performance', icon: 'heat', perm: 'perf.view', group: 'main' },
+  { name: 'Server settings', icon: 'settings', perm: 'perf.view', group: 'main' },
   { name: 'Live map', icon: 'map', perm: 'map.view', group: 'main' },
   { name: 'Follow cam', icon: 'camera', perm: 'follow.view', group: 'main' },
   { name: 'Players', icon: 'users', perm: 'follow.view', group: 'main' },
@@ -806,6 +808,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           </div>
 
           <PdPerformance v-if="server && tab === 'Performance'" :base="base" :perms="server.perms || []" :online="server.online" :test-mode="testMode" />
+          <PdServerSettings v-if="server && tab === 'Server settings'" :base="base" :perms="server.perms || []" :test-mode="testMode" />
           <PdModules v-if="server && tab === 'Modules'" :base="base" :perms="server.perms || []" />
           <PdBanWave v-if="server && tab === 'Ban wave'" :base="base" :perms="server.perms || []" />
           <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />

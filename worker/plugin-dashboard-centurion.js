@@ -2,8 +2,14 @@
 // history) and performance actions. Everything else (map, alerts, reports, modules...) is shared with Gladiator.
 const SAMPLE_MS = 60000
 const PERF_RETENTION_MS = 7 * 24 * 3600000
-const ACTIONS = new Set(['pregen_start', 'pregen_stop', 'gc_hint', 'clear_projectiles', 'clear_items'])
+const ACTIONS = new Set(['pregen_start', 'pregen_stop', 'gc_hint', 'clear_projectiles', 'clear_items',
+  'maintenance_start', 'maintenance_stop', 'maintenance_allow_add', 'maintenance_allow_remove',
+  'gamerule_set', 'whitelist_set', 'pvp_set', 'difficulty_set', 'hopper_set', 'mobcaps_set'])
 const WORLD = /^[A-Za-z0-9_.\-]{1,40}$/
+const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/
+const DURATION = /^[0-9dhms]{0,16}$/i
+const RULE_KEY = /^[A-Za-z]{2,40}$/
+const DIFFICULTY = new Set(['peaceful', 'easy', 'normal', 'hard'])
 
 const num = (value, min, max, fallback = 0) => {
   const n = Number(value)
@@ -25,6 +31,31 @@ export function cleanPerf(perf) {
     total: int(perf.pregen.total, 0, 1e9), generated: int(perf.pregen.generated, 0, 1e9), paused: bool(perf.pregen.paused),
     radius: int(perf.pregen.radius, 0, 1e6), finished: bool(perf.pregen.finished),
   } : null
+  const maintenance = perf.maintenance && typeof perf.maintenance === 'object' ? {
+    enabled: bool(perf.maintenance.enabled), endsAt: int(perf.maintenance.endsAt, -1, 1e15),
+    reason: str(perf.maintenance.reason, 200), allowedCount: int(perf.maintenance.allowedCount, 0, 100000),
+  } : { enabled: false, endsAt: 0, reason: '', allowedCount: 0 }
+  const settingsIn = perf.settings && typeof perf.settings === 'object' ? perf.settings : {}
+  const rules = {}
+  if (settingsIn.rules && typeof settingsIn.rules === 'object') {
+    for (const [key, value] of Object.entries(settingsIn.rules).slice(0, 60)) {
+      if (!RULE_KEY.test(key)) continue
+      rules[key] = typeof value === 'boolean' ? value : int(value, -1000000, 1000000)
+    }
+  }
+  const ruleDefs = (Array.isArray(settingsIn.ruleDefs) ? settingsIn.ruleDefs.slice(0, 60) : []).flatMap(item => item && typeof item === 'object' && RULE_KEY.test(item.key) ? [{
+    key: str(item.key, 40), label: str(item.label, 60), hint: str(item.hint, 200),
+    type: item.type === 'INTEGER' ? 'INTEGER' : 'BOOLEAN', min: int(item.min, -1000000, 1000000), max: int(item.max, -1000000, 1000000),
+  }] : [])
+  const hopperIn = settingsIn.hopper && typeof settingsIn.hopper === 'object' ? settingsIn.hopper : {}
+  const mobCapsIn = settingsIn.mobCaps && typeof settingsIn.mobCaps === 'object' ? settingsIn.mobCaps : {}
+  const settings = {
+    rules, ruleDefs,
+    whitelist: bool(settingsIn.whitelist), pvp: bool(settingsIn.pvp),
+    difficulty: DIFFICULTY.has(String(settingsIn.difficulty || '').toLowerCase()) ? String(settingsIn.difficulty).toUpperCase() : str(settingsIn.difficulty, 16).toUpperCase() || 'NORMAL',
+    hopper: { baselineTicks: int(hopperIn.baselineTicks, 0, 200), throttleUnderLoad: bool(hopperIn.throttleUnderLoad), throttledTicks: int(hopperIn.throttledTicks, 8, 200) },
+    mobCaps: { enabled: bool(mobCapsIn.enabled), monsters: int(mobCapsIn.monsters, 0, 10000), animals: int(mobCapsIn.animals, 0, 10000), water: int(mobCapsIn.water, 0, 10000), ambient: int(mobCapsIn.ambient, 0, 10000) },
+  }
   return {
     mspt: Math.round(num(perf.mspt, 0, 100000) * 100) / 100,
     tps,
@@ -39,6 +70,8 @@ export function cleanPerf(perf) {
     memUsedMb: int(perf.memUsedMb, 0, 1e7), memMaxMb: int(perf.memMaxMb, 0, 1e7), memAfterGc: int(perf.memAfterGc, -1, 100),
     cpus: int(perf.cpus, 0, 1024), uptimeS: int(perf.uptimeS, 0, 1e10),
     pregen,
+    maintenance,
+    settings,
     clocks: (Array.isArray(perf.clocks) ? perf.clocks.slice(0, 20) : []).map(item => str(item, 80)).filter(Boolean),
     villagersThrottled: int(perf.villagersThrottled, 0, 1e7), loweredView: int(perf.loweredView, 0, 100000),
     spikes: (Array.isArray(perf.spikes) ? perf.spikes.slice(0, 10) : []).flatMap(item => item && typeof item === 'object' ? [{
@@ -117,6 +150,43 @@ export async function centurionRoutes({ request, env, auth, row, parts, send, re
       if (radius < 16) return send({ error: 'Radius must be 16 to 100000 blocks.' }, 400)
       args.world = world
       args.radius = radius
+    }
+    if (action === 'maintenance_start') {
+      const time = str(body.value?.time, 16).trim()
+      if (time && !DURATION.test(time)) return send({ error: 'Time must look like 10m, 1h30m, 90s or 2d.' }, 400)
+      args.time = time
+      args.reason = str(body.value?.reason, 200)
+    }
+    if (action === 'maintenance_allow_add' || action === 'maintenance_allow_remove') {
+      const player = str(body.value?.player, 16).trim()
+      if (!PLAYER_NAME.test(player)) return send({ error: 'Enter a valid Minecraft username.' }, 400)
+      args.player = player
+    }
+    if (action === 'gamerule_set') {
+      const key = str(body.value?.key, 40)
+      if (!RULE_KEY.test(key)) return send({ error: 'Unknown setting.' }, 400)
+      args.key = key
+      args.value = str(body.value?.value, 20)
+    }
+    if (action === 'whitelist_set' || action === 'pvp_set') args.on = body.value?.on === true
+    if (action === 'difficulty_set') {
+      const value = str(body.value?.value, 16).toLowerCase()
+      if (!DIFFICULTY.has(value)) return send({ error: 'Difficulty must be peaceful, easy, normal or hard.' }, 400)
+      args.value = value
+    }
+    if (action === 'hopper_set') {
+      const baselineTicks = Math.trunc(num(body.value?.baselineTicks, 0, 200, 0))
+      const throttledTicks = Math.trunc(num(body.value?.throttledTicks, 8, 200, 24))
+      args.baselineTicks = baselineTicks
+      args.throttleUnderLoad = body.value?.throttleUnderLoad !== false
+      args.throttledTicks = throttledTicks
+    }
+    if (action === 'mobcaps_set') {
+      args.enabled = body.value?.enabled !== false
+      args.monsters = Math.trunc(num(body.value?.monsters, 0, 10000, 30))
+      args.animals = Math.trunc(num(body.value?.animals, 0, 10000, 24))
+      args.water = Math.trunc(num(body.value?.water, 0, 10000, 16))
+      args.ambient = Math.trunc(num(body.value?.ambient, 0, 10000, 8))
     }
     const recent = await env.COMMUNITY_DB.prepare('SELECT COUNT(*) AS n FROM pd_commands WHERE server_id = ? AND actor_id = ? AND created_at > ?').bind(row.id, auth.user.id, now - 60000).first()
     if (recent.n >= 30) return send({ error: 'Too many actions. Wait a minute.' }, 429)
