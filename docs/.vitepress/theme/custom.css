@@ -2746,23 +2746,37 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
 .reports-workspace {
   max-width: 760px;
   margin: 30px 0 52px;
+  position: relative;
 }
 
 .reports-intro {
-  margin-bottom: 22px;
+  margin-bottom: 24px;
 }
 
 .reports-eyebrow {
-  color: var(--vp-c-brand-1);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--lumen-accent-blue);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
+}
+
+.reports-eyebrow::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--vp-c-brand-1), var(--lumen-accent-blue));
+  box-shadow: 0 0 8px var(--lumen-accent-blue-soft);
 }
 
 .reports-intro h2 {
-  margin: 8px 0;
+  margin: 10px 0 6px;
   border: 0 !important;
-  font-size: clamp(1.45rem, 3vw, 1.8rem);
+  font-size: clamp(1.5rem, 3vw, 1.95rem);
+  letter-spacing: -0.01em;
 }
 
 .reports-intro p,
@@ -2779,12 +2793,14 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
 .reports-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  padding: clamp(18px, 4vw, 28px);
+  gap: 18px;
+  padding: clamp(20px, 4vw, 30px);
   border: 1px solid var(--lumen-card-border);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--lumen-card-bg);
-  box-shadow: 0 12px 36px rgba(27, 16, 46, 0.1);
+  background-image: radial-gradient(520px 260px at 0% 0%, var(--lumen-accent-blue-soft), transparent 70%);
+  box-shadow: 0 16px 42px rgba(10, 8, 16, 0.22);
+  position: relative;
 }
 
 .reports-form label {
@@ -2807,11 +2823,20 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
 
 .reports-type-slider {
   margin: 0;
-  padding: 7px;
+  padding: 6px;
+  border: 1px solid var(--lumen-card-border);
+  border-radius: 11px;
+  background: var(--vp-c-bg-soft);
 }
 
 .reports-type-slider .plugin-category-rail button {
   padding-inline: 14px;
+  border-radius: 7px;
+}
+
+.reports-type-slider .plugin-category-rail button[aria-pressed="true"] {
+  background: linear-gradient(135deg, var(--vp-c-brand-1), var(--lumen-accent-blue-strong));
+  box-shadow: 0 4px 14px var(--lumen-accent-blue-soft);
 }
 
 .reports-form label small {
@@ -2828,12 +2853,13 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--lumen-card-border);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--vp-c-bg);
   color: var(--vp-c-text-1);
   font: inherit;
   font-size: 13px;
   font-weight: 400;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .reports-form input,
@@ -2850,9 +2876,10 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
 .reports-form input:focus,
 .reports-form textarea:focus,
 .reports-form select:focus {
-  border-color: var(--vp-c-brand-1);
-  outline: 2px solid var(--vp-c-brand-soft);
+  border-color: var(--lumen-accent-blue);
+  outline: 2px solid var(--lumen-accent-blue-soft);
   outline-offset: 1px;
+  box-shadow: 0 0 0 4px var(--lumen-accent-blue-soft);
 }
 
 .reports-fields {
@@ -2899,22 +2926,24 @@ html.lumen-track-paper-lanterns .lumen-track-lantern {
 }
 
 .reports-submit {
-  min-height: 44px;
+  min-height: 46px;
   justify-self: start;
-  padding: 0 18px;
-  border: 1px solid var(--vp-c-brand-1);
-  border-radius: 8px;
-  background: var(--vp-c-brand-1);
+  padding: 0 22px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--vp-c-brand-1), var(--lumen-accent-blue-strong));
   color: #fff;
   font: inherit;
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
-  transition: background-color 150ms ease, opacity 150ms ease;
+  box-shadow: 0 10px 26px var(--lumen-accent-blue-soft);
+  transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
 .reports-submit:hover:not(:disabled) {
-  background: var(--vp-c-brand-2);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 32px var(--lumen-accent-blue-soft);
 }
 
 .reports-submit:disabled {

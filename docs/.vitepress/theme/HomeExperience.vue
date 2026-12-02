@@ -30,14 +30,22 @@ function startHeroSphere(canvas: HTMLCanvasElement): () => void {
   resize()
   window.addEventListener('resize', resize)
 
-  const RINGS = 34
-  const PER_RING = 46
-  const points: Array<{ u: number; v: number }> = []
+  // Dense woven-mesh torus: a fine lattice of lit points rather than a sparse point cloud,
+  // with a soft organic bump map and simulated directional light so it reads as a solid,
+  // knit-fabric sphere (purple-to-blue, with a bright specular crown) instead of flat dots.
+  const RINGS = 64
+  const PER_RING = 96
+  const points: Array<{ u: number; v: number; n: number }> = []
   for (let i = 0; i < RINGS; i++) {
     const u = (i / RINGS) * Math.PI * 2
-    for (let j = 0; j < PER_RING; j++) points.push({ u, v: (j / PER_RING) * Math.PI * 2 })
+    for (let j = 0; j < PER_RING; j++) {
+      const v = (j / PER_RING) * Math.PI * 2
+      const n = Math.sin(u * 5 + v * 3) * 0.5 + Math.sin(u * 11 - v * 7) * 0.28 + Math.sin(v * 17 + u * 2) * 0.16
+      points.push({ u, v, n })
+    }
   }
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+  const clamp01 = (t: number) => Math.max(0, Math.min(1, t))
 
   function draw() {
     if (!ctx) return
@@ -45,45 +53,70 @@ function startHeroSphere(canvas: HTMLCanvasElement): () => void {
     const cx = width / 2
     const cy = height / 2
     const scaleBase = Math.min(width, height)
-    const mainRadius = scaleBase * 0.22
-    const tubeRadius = mainRadius * 0.46
-    const spin = time * 0.00035
-    const tilt = 0.55 + Math.sin(time * 0.00012) * 0.05
+    const mainRadius = scaleBase * 0.21
+    const tubeRadius = mainRadius * 0.5
+    const spin = time * 0.00022
+    const tilt = 0.52 + Math.sin(time * 0.0001) * 0.04
+    const cosY = Math.cos(spin)
+    const sinY = Math.sin(spin)
+    const cosX = Math.cos(tilt)
+    const sinX = Math.sin(tilt)
+    const perspective = scaleBase * 1.6
+
+    // Light coming from the upper-left-front, like the reference render.
+    const lightLen = Math.hypot(-0.55, -0.55, 0.62)
+    const lx = -0.55 / lightLen
+    const ly = -0.55 / lightLen
+    const lz = 0.62 / lightLen
 
     const projected = points.map(p => {
-      const wobble = Math.sin(spin * 2.2 + p.u * 3) * 0.18 + Math.cos(p.v * 2 - spin) * 0.06
+      const bump = 1 + p.n * 0.045
+      const wobble = Math.sin(spin * 1.6 + p.u * 3) * 0.05
       const v = p.v + wobble
-      const ring = mainRadius + tubeRadius * Math.cos(v)
-      let x = ring * Math.cos(p.u)
-      let z = ring * Math.sin(p.u)
-      const y0 = tubeRadius * Math.sin(v)
-      const cosY = Math.cos(spin)
-      const sinY = Math.sin(spin)
+      const ring = (mainRadius + tubeRadius * Math.cos(v)) * bump
+      const x = ring * Math.cos(p.u)
+      const z = ring * Math.sin(p.u)
+      const y0 = tubeRadius * Math.sin(v) * bump
       const x1 = x * cosY - z * sinY
       const z1 = x * sinY + z * cosY
-      const cosX = Math.cos(tilt)
-      const sinX = Math.sin(tilt)
       const y1 = y0 * cosX - z1 * sinX
       const z2 = y0 * sinX + z1 * cosX
-      const perspective = scaleBase * 1.6
       const depthScale = perspective / (perspective + z2)
+
+      // Approximate surface normal, rotated through the same transform as the point.
+      const nx0 = Math.cos(v) * Math.cos(p.u)
+      const ny0 = Math.sin(v)
+      const nz0 = Math.cos(v) * Math.sin(p.u)
+      const nx1 = nx0 * cosY - nz0 * sinY
+      const nz1 = nx0 * sinY + nz0 * cosY
+      const ny1 = ny0 * cosX - nz1 * sinX
+      const nz2 = ny0 * sinX + nz1 * cosX
+      const lit = clamp01(nx1 * lx + ny1 * ly + nz2 * lz)
+
       return {
         x: cx + x1 * depthScale,
         y: cy + y1 * depthScale,
         depth: z2,
         scale: depthScale,
         mix: (Math.sin(v) + 1) / 2,
+        lit,
       }
     })
     projected.sort((a, b) => a.depth - b.depth)
+    const ambient = 0.22
     for (const p of projected) {
-      const size = Math.max(0.55, 1.9 * p.scale) * dpr
-      const alpha = Math.max(0.12, Math.min(0.95, p.scale - 0.15))
-      const r = lerp(94, 180, p.mix)
-      const g = lerp(196, 120, p.mix)
-      const b = 255
+      const shade = ambient + (1 - ambient) * p.lit
+      const specular = Math.pow(p.lit, 6) * 0.7
+      let r = lerp(124, 94, p.mix) * shade
+      let g = lerp(63, 196, p.mix) * shade
+      let b = lerp(242, 255, p.mix) * shade
+      r = lerp(r, 255, specular)
+      g = lerp(g, 255, specular)
+      b = lerp(b, 255, specular)
+      const size = Math.max(0.5, (0.65 + shade * 1.15) * p.scale) * dpr
+      const alpha = clamp01(0.16 + shade * 0.8) * clamp01(p.scale - 0.05)
       ctx.beginPath()
-      ctx.fillStyle = `rgba(${r.toFixed(0)}, ${g.toFixed(0)}, ${b}, ${alpha.toFixed(3)})`
+      ctx.fillStyle = `rgba(${r.toFixed(0)}, ${g.toFixed(0)}, ${b.toFixed(0)}, ${alpha.toFixed(3)})`
       ctx.arc(p.x, p.y, size, 0, Math.PI * 2)
       ctx.fill()
     }
@@ -209,7 +242,7 @@ onUnmounted(() => {
           <a class="home-button home-button-primary" href="/plugins/">Browse plugins <span aria-hidden="true">→</span></a>
           <a class="home-button launch-secondary" href="/account/">My account <span aria-hidden="true">↗</span></a>
         </div>
-        <div class="launch-notes"><span>One license key</span><span>Plugin-by-plugin guides</span><span>Built for your community</span></div>
+        <div class="launch-notes"><span>One license key</span><span>Built for your community</span></div>
       </div>
 
       <div class="engine-stage" aria-label="Lumen plugin engine illustration">
