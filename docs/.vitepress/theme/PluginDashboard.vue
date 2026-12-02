@@ -88,6 +88,32 @@ const actionNotice = ref('')
 const gladiator = computed(() => plugins.value.find(plugin => plugin.id === brand.id))
 const server = computed(() => servers.value.find(item => item.id === serverId.value))
 const can = (perm: string) => !!server.value?.perms?.includes(perm)
+
+// ---- test mode: a simulated server so the Centurion dashboard can be tried with no real server or license ----
+const TEST_SERVER_ID = 'test-mode'
+const testMode = ref(false)
+function testServer(): Server {
+  return {
+    id: TEST_SERVER_ID, name: 'Test Server (simulated)', online: true, lastSeenAt: Date.now(), players: 0, tps: 20,
+    pluginVersion: 'test', minecraftVersion: 'test', tokenHint: '----', owner: true,
+    perms: ['perf.view', 'perf.manage'],
+  }
+}
+function enterTestMode() {
+  testMode.value = true
+  loading.value = false
+  error.value = ''
+  servers.value = [testServer()]
+  serverId.value = TEST_SERVER_ID
+  tab.value = 'Performance'
+}
+function exitTestMode() {
+  testMode.value = false
+  servers.value = []
+  serverId.value = ''
+  tab.value = brand.id === 'centurion' ? 'Performance' : 'Overview'
+  loadAll()
+}
 const menuOpen = ref(false)
 function pickServer(id: string) { serverId.value = id; menuOpen.value = false }
 function closeMenu(event: MouseEvent) { if (!(event.target as HTMLElement | null)?.closest?.('.pd-menu')) menuOpen.value = false }
@@ -102,7 +128,8 @@ async function queueWatched() {
     error.value = ''
   } catch (failure: any) { error.value = failure?.message || 'Could not queue the player.' }
 }
-const tabs = computed(() => TAB_DEFS.filter(def => (def.perm === 'perf.view' && brand.id !== 'centurion') ? false : (def.perm === 'any' ? true
+const tabs = computed(() => testMode.value ? TAB_DEFS.filter(def => def.name === 'Performance')
+  : TAB_DEFS.filter(def => (def.perm === 'perf.view' && brand.id !== 'centurion') ? false : (def.perm === 'any' ? true
   : def.perm === 'link' ? !servers.value.length || can('servers.manage')
   : def.perm === 'actions'
   ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
@@ -744,10 +771,14 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     </header>
 
     <p v-if="loading" class="pd-muted">Loading…</p>
-    <p v-else-if="error && !gladiator" class="pd-error">{{ error }}</p>
-    <div v-else-if="gladiator && !gladiator.owned" class="pd-card pd-locked">
+    <div v-else-if="!testMode && error && !gladiator" class="pd-card pd-locked">
+      <p class="pd-error">{{ error }}</p>
+      <button v-if="brand.id === 'centurion'" class="pd-test-btn" @click="enterTestMode">Try test mode instead</button>
+    </div>
+    <div v-else-if="!testMode && gladiator && !gladiator.owned" class="pd-card pd-locked">
       <h2>{{ brand.name }} license required</h2>
       <p>Link the Discord account that owns a {{ brand.name }} license to open this dashboard.</p>
+      <button v-if="brand.id === 'centurion'" class="pd-test-btn" @click="enterTestMode">Try test mode (no license needed)</button>
     </div>
 
     <template v-else>
@@ -765,8 +796,12 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
         </nav>
         <div class="pd-main">
           <p v-if="error" class="pd-error">{{ error }}</p>
+          <div v-if="testMode" class="pd-test-banner">
+            <strong>Test mode</strong> — this is simulated data, not a real server.
+            <button class="pd-test-btn" @click="exitTestMode">Exit test mode</button>
+          </div>
 
-          <PdPerformance v-if="server && tab === 'Performance'" :base="base" :perms="server.perms || []" :online="server.online" />
+          <PdPerformance v-if="server && tab === 'Performance'" :base="base" :perms="server.perms || []" :online="server.online" :test-mode="testMode" />
           <PdModules v-if="server && tab === 'Modules'" :base="base" :perms="server.perms || []" />
           <PdBanWave v-if="server && tab === 'Ban wave'" :base="base" :perms="server.perms || []" />
           <PdStaff v-if="server && STAFF_VIEW[tab]" :view="STAFF_VIEW[tab]" :base="base" :perms="server.perms || []" :focus="profileFocus" @open-profile="uuid => { profileFocus = uuid; tab = 'Profiles' }" @select-server="id => { if (id) { serverId = id; tab = 'Live map' } }" />
@@ -1170,5 +1205,10 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-centurion .pd-canvas-wrap { box-shadow: 0 0 34px rgb(200 16 46 / 12%); }
 .pd-centurion .pd-dot.on { background: #d4a017; box-shadow: 0 0 8px #d4a017; }
 .pd-centurion .pd-pill.on { background: rgb(212 160 23 / 18%); color: #f3cf6b; }
+.pd-test-btn { margin-top: 12px; padding: 8px 16px; border: 1px solid var(--pd-accent); border-radius: 9px; background: transparent; color: var(--vp-c-brand-1); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pd-test-btn:hover { background: var(--vp-c-brand-soft); }
+.pd-test-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border: 1px dashed var(--pd-accent); border-radius: 10px; background: var(--vp-c-brand-soft); color: var(--vp-c-text-1); font-size: 13px; }
+.pd-test-banner .pd-test-btn { margin: 0 0 0 auto; padding: 5px 12px; font-size: 12px; }
+
 .pd-centurion .pd-canvas-tools button, .pd-centurion .pd-controls button, .pd-centurion .pd-ai button, .pd-centurion .pd-form button, .pd-centurion .pd-btns button, .pd-centurion .pd-focus button { background: rgb(30 4 8 / 60%); }
 </style>

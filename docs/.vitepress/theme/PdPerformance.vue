@@ -15,7 +15,7 @@ type Point = { t: number; mspt: number | null; peak: number | null; tps: number 
 type Summary = { avgMspt: number | null; peakMspt: number | null; minTps: number | null; peakPlayers: number | null; shieldMinutes: number | null; minutes: number | null }
 type ActionRow = { id: string; action: string; args?: any; status: string; result: string; actor: string; at: number }
 
-const props = defineProps<{ base: string; perms: string[]; online: boolean }>()
+const props = withDefaults(defineProps<{ base: string; perms: string[]; online: boolean; testMode?: boolean }>(), { testMode: false })
 const canManage = computed(() => props.perms.includes('perf.manage'))
 
 const live = ref<Live | null>(null)
@@ -92,6 +92,154 @@ function tips(value: Live | null): string[] {
 }
 const advice = computed(() => tips(live.value))
 
+// ---- test mode: simulates a Centurion server entirely in the browser, no API calls ----
+let mockTimer: number | undefined
+let mockStartedAt = Date.now()
+let openSpike: { at: number; peak: number; seconds: number } | null = null
+const mockState = { mspt: 24, players: 7, entities: 2400, chunks: 310, memUsedMb: 2800, spikeUntil: 0 }
+const mockPregen = ref<Pregen | null>(null)
+const mockSpikes = ref<{ at: number; peak: number; seconds: number }[]>([])
+const historyBuffer: Point[] = []
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+const walk = (value: number, delta: number, min: number, max: number) => clamp(value + (Math.random() - 0.5) * delta, min, max)
+
+function seedMockHistory() {
+  const now = Date.now()
+  const stepMs = 15 * 60000
+  const steps = Math.floor((7 * 24 * 3600000) / stepMs)
+  let mspt = 22
+  let players = 6
+  for (let i = steps; i >= 0; i--) {
+    const t = now - i * stepMs
+    mspt = walk(mspt, 3, 15, 60)
+    if (Math.random() < 0.015) mspt = 50 + Math.random() * 14
+    players = walk(players, 2.4, 0, 40)
+    const stageAt = mspt >= 55 ? 3 : mspt >= 48 ? 2 : mspt >= 40 ? 1 : 0
+    const tps = mspt <= 50 ? 20 : clamp(1000 / mspt, 4, 20)
+    historyBuffer.push({
+      t, mspt: Math.round(mspt * 100) / 100, peak: Math.round(Math.min(70, mspt + Math.random() * 5) * 100) / 100,
+      tps: Math.round(tps * 100) / 100, players: Math.round(players), entities: Math.round(1600 + players * 85),
+      chunks: Math.round(240 + players * 6), mem: Math.round(2500 + Math.sin(i / 20) * 600 + players * 20), memMax: 6144, stage: stageAt,
+    })
+  }
+}
+
+function refreshMockHistoryView() {
+  const now = Date.now()
+  historyPoints.value = historyBuffer.filter(point => point.t >= now - hours.value * 3600000)
+  const dayPoints = historyBuffer.filter(point => point.t >= now - 24 * 3600000)
+  if (!dayPoints.length) return
+  const mspts = dayPoints.map(point => point.mspt as number).filter(Number.isFinite)
+  const tpss = dayPoints.map(point => point.tps as number).filter(Number.isFinite)
+  summary.value = {
+    avgMspt: Math.round((mspts.reduce((sum, value) => sum + value, 0) / mspts.length) * 100) / 100,
+    peakMspt: Math.round(Math.max(...mspts) * 100) / 100,
+    minTps: Math.round(Math.min(...tpss) * 100) / 100,
+    peakPlayers: Math.max(...dayPoints.map(point => point.players ?? 0)),
+    shieldMinutes: dayPoints.filter(point => (point.stage ?? 0) > 0).length,
+    minutes: dayPoints.length,
+  }
+}
+
+function tickMock() {
+  const now = Date.now()
+  if (now > mockState.spikeUntil && Math.random() < 0.04) mockState.spikeUntil = now + 12000 + Math.random() * 10000
+  const spiking = now < mockState.spikeUntil
+  mockState.mspt = walk(mockState.mspt, spiking ? 6 : 2.5, 14, spiking ? 70 : 42)
+  mockState.players = Math.round(walk(mockState.players, 1.2, 0, 60))
+  mockState.entities = Math.round(walk(mockState.entities, 60, 300, 6000))
+  mockState.chunks = Math.round(walk(mockState.chunks, 10, 60, 900))
+  mockState.memUsedMb = Math.round(walk(mockState.memUsedMb, 40, 400, 5600))
+
+  const stageNow = mockState.mspt >= 55 ? 3 : mockState.mspt >= 48 ? 2 : mockState.mspt >= 40 ? 1 : 0
+  const tpsNow = mockState.mspt <= 50 ? 20 : clamp(1000 / mockState.mspt, 2, 20)
+  const share = (fraction: number) => Math.max(0, Math.round(mockState.entities * fraction))
+  const worldsNow: World[] = [
+    { n: 'world', e: share(0.62), c: Math.round(mockState.chunks * 0.6), p: Math.max(0, mockState.players - 1), vd: stageNow >= 2 ? 6 : 10, sd: stageNow >= 2 ? 4 : 8 },
+    { n: 'world_nether', e: share(0.28), c: Math.round(mockState.chunks * 0.28), p: mockState.players > 3 ? 1 : 0, vd: stageNow >= 2 ? 6 : 8, sd: stageNow >= 2 ? 4 : 6 },
+    { n: 'world_the_end', e: share(0.1), c: Math.round(mockState.chunks * 0.12), p: 0, vd: stageNow >= 2 ? 5 : 6, sd: stageNow >= 2 ? 3 : 5 },
+  ]
+
+  if (mockPregen.value && !mockPregen.value.finished) {
+    mockPregen.value.paused = stageNow >= 1
+    if (!mockPregen.value.paused) {
+      const step = Math.max(1, Math.round(mockPregen.value.total * 0.015))
+      mockPregen.value.done = Math.min(mockPregen.value.total, mockPregen.value.done + step)
+      mockPregen.value.generated = Math.min(mockPregen.value.done, mockPregen.value.generated + Math.round(step * 0.6))
+      mockPregen.value.percent = Math.round((mockPregen.value.done / mockPregen.value.total) * 100)
+      mockPregen.value.finished = mockPregen.value.done >= mockPregen.value.total
+    }
+  }
+
+  if (stageNow >= 2) {
+    if (!openSpike) { openSpike = { at: now, peak: mockState.mspt, seconds: 0 }; mockSpikes.value = [openSpike, ...mockSpikes.value].slice(0, 10) }
+    openSpike.peak = Math.max(openSpike.peak, mockState.mspt)
+    openSpike.seconds += 2
+  } else {
+    openSpike = null
+  }
+
+  live.value = {
+    mspt: Math.round(mockState.mspt * 100) / 100,
+    tps: [Math.round(tpsNow * 100) / 100, Math.round(Math.min(20, tpsNow + 1) * 100) / 100, Math.round(Math.min(20, tpsNow + 2) * 100) / 100],
+    stage: stageNow,
+    shield: stageNow === 0 ? 'disabled (not needed)' : stageNow === 1 ? 'trimming view distance' : stageNow === 2 ? 'at floor distances' : 'critical: every saving engaged',
+    players: mockState.players, maxPlayers: 60, entities: mockState.entities, chunks: mockState.chunks,
+    worlds: worldsNow, memUsedMb: mockState.memUsedMb, memMaxMb: 6144, memAfterGc: Math.round((mockState.memUsedMb / 6144) * 100),
+    cpus: 8, uptimeS: Math.round((now - mockStartedAt) / 1000) + 3600,
+    pregen: mockPregen.value,
+    clocks: stageNow >= 2 ? ['world @ -120,340 (18 updates/s)'] : [],
+    villagersThrottled: Math.max(0, Math.round(mockState.players * 1.4)),
+    loweredView: stageNow >= 1 ? Math.max(1, mockState.players - 1) : 0,
+    spikes: mockSpikes.value,
+    features: { lagShield: true, villagers: true, itemMerge: true, redstoneClocks: true, mobCaps: true, viewDistance: true, projectiles: true, tntLimit: true, memoryAlerts: true },
+    licensed: true, license: 'valid (test mode)',
+    core: '1.3.0', engine: 'Paper 1.21.11 (Centurion)',
+    performanceActions: true,
+  }
+  liveAt.value = now
+  fresh.value = true
+  recent.value = [...recent.value, live.value.mspt].slice(-60)
+  if (!pregenWorld.value) pregenWorld.value = worldsNow[0].n
+  historyBuffer.push({
+    t: now, mspt: live.value.mspt, peak: Math.max(live.value.mspt, mockState.mspt), tps: live.value.tps[0],
+    players: live.value.players, entities: live.value.entities, chunks: live.value.chunks,
+    mem: live.value.memUsedMb, memMax: live.value.memMaxMb, stage: live.value.stage,
+  })
+  refreshMockHistoryView()
+}
+
+function startMock() {
+  seedMockHistory()
+  tickMock()
+  loaded.value = true
+  mockTimer = window.setInterval(() => { if (!document.hidden) tickMock() }, 2000)
+}
+
+function runMockAction(action: string, extra: Record<string, unknown>): string {
+  if (action === 'pregen_start') {
+    if (mockPregen.value && !mockPregen.value.finished) return `A pre-generation is already running in ${mockPregen.value.world}. Stop it first.`
+    const radius = Number(extra.radius) || 5000
+    const world = String(extra.world || 'world')
+    const total = Math.max(50, Math.round(((radius / 16) ** 2) * (Math.PI / 35)))
+    mockPregen.value = { world, percent: 0, done: 0, total, generated: 0, paused: false, radius, finished: false }
+    return `Pre-generating ${world} to ${radius.toLocaleString()} blocks (${total.toLocaleString()} chunks, simulated).`
+  }
+  if (action === 'pregen_stop') {
+    if (!mockPregen.value) return 'No pre-generation is running.'
+    const message = `Stopped at ${mockPregen.value.percent}% (simulated). Starting the same world and radius resumes it.`
+    mockPregen.value = null
+    return message
+  }
+  if (action === 'gc_hint') {
+    mockState.memUsedMb = Math.round(mockState.memUsedMb * 0.72)
+    return `Asked the JVM to collect garbage. Heap after: ${mockState.memUsedMb} MB (simulated).`
+  }
+  if (action === 'clear_items') return `Removed ${Math.floor(Math.random() * 60)} ground items older than 5 minutes (simulated).`
+  if (action === 'clear_projectiles') return `Removed ${Math.floor(Math.random() * 20)} old projectiles (simulated).`
+  return 'Unknown action.'
+}
+
 async function loadLive() {
   try {
     const data = await accountRequest<{ live: Live | null; liveAt: number | null; fresh: boolean }>(`${props.base}/perf?live=1`)
@@ -119,6 +267,13 @@ async function run(action: string, extra: Record<string, unknown> = {}, confirmT
   if (confirmText && !confirm(confirmText)) return
   busy.value = true
   notice.value = ''
+  if (props.testMode) {
+    await new Promise(resolve => setTimeout(resolve, 500))
+    notice.value = runMockAction(action, extra)
+    actions.value = [{ id: crypto.randomUUID(), action, args: extra, status: 'done', result: notice.value, actor: 'You (test mode)', at: Date.now() }, ...actions.value].slice(0, 15)
+    busy.value = false
+    return
+  }
   try {
     await accountRequest(`${props.base}/perf/action`, { method: 'POST', body: JSON.stringify({ action, ...extra }) })
     notice.value = props.online ? 'Sent. The server runs it within a few seconds; the result appears in the action log.' : 'Queued. The server is offline, so it runs when it next connects (within 2 minutes).'
@@ -188,15 +343,22 @@ const axis = computed(() => {
   return [0, 0.25, 0.5, 0.75, 1].map(f => ({ x: f * W, label: timeLabel(points[0].t + f * (points[points.length - 1].t - points[0].t)) }))
 })
 
-watch(hours, loadHistory)
-watch(() => props.base, () => { live.value = null; recent.value = []; historyPoints.value = []; loadLive(); loadHistory() })
+watch(hours, () => { if (props.testMode) refreshMockHistoryView(); else loadHistory() })
+watch(() => props.base, () => {
+  live.value = null; recent.value = []; historyPoints.value = []
+  if (props.testMode) { mockStartedAt = Date.now(); startMock() } else { loadLive(); loadHistory() }
+})
 onMounted(() => {
+  if (props.testMode) {
+    startMock()
+    return
+  }
   loadLive()
   loadHistory()
   liveTimer = window.setInterval(() => { if (!document.hidden) loadLive() }, 4000)
   historyTimer = window.setInterval(() => { if (!document.hidden) loadHistory() }, 60000)
 })
-onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(historyTimer) })
+onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(historyTimer); window.clearInterval(mockTimer) })
 </script>
 
 <template>
@@ -226,6 +388,7 @@ onBeforeUnmount(() => { window.clearInterval(liveTimer); window.clearInterval(hi
             <p>
               <span class="cp-badge" :class="fresh ? 'ok' : 'warn'">{{ fresh ? 'Live' : `Last update ${ago(liveAt)}` }}</span>
               <span class="cp-badge" :class="live.licensed ? 'ok' : 'bad'">{{ live.licensed ? 'Licensed' : 'License ' + live.license }}</span>
+              <span v-if="testMode" class="cp-badge warn">Simulated data</span>
             </p>
             <small>Core {{ live.core }} · up {{ uptime(live.uptimeS) }} · {{ live.cpus }} CPU threads</small>
             <svg v-if="spark" viewBox="0 0 200 42" class="cp-spark" aria-label="MSPT, last few minutes"><path :d="spark" /></svg>
