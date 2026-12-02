@@ -27,7 +27,7 @@ export const BRANDS: Record<DashboardBrand['id'], DashboardBrand> = {
   centurion: {
     id: 'centurion', name: 'Centurion', linkCommand: '/ct link', reloadCommand: '/cg reload',
     linkPermission: 'centurion.admin', configFile: "CenturionGuard's config.yml", tokenFile: 'plugins/CenturionGuard/dashboard-link.token',
-    minVersion: 'Centurion 1.3.0', banner: '/assets/centurion/logo-banner.svg', background: '/assets/centurion/bg.svg',
+    minVersion: 'Centurion 1.3.0', banner: '/assets/centurion/logo-banner.jpg', background: '/assets/centurion/bg.svg',
     themeClass: 'pd-centurion', page: '/account/plugin-dashboards/centurion', guide: '/products/centurion#web-dashboard',
   },
 }

@@ -106,6 +106,7 @@ function enterTestMode() {
   servers.value = [testServer()]
   serverId.value = TEST_SERVER_ID
   tab.value = 'Performance'
+  menuOpen.value = false
 }
 function exitTestMode() {
   testMode.value = false
@@ -753,7 +754,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
         <div class="pd-banner" role="img" :aria-label="brand.name" :style="{ backgroundImage: `url(${brand.banner})` }"></div>
         <p class="pd-eyebrow">Server control center</p>
       </div>
-      <div v-if="servers.length" class="pd-switch">
+      <div v-if="servers.length || brand.id === 'centurion'" class="pd-switch">
         <div class="pd-menu">
           <button class="pd-menu-btn" type="button" aria-haspopup="listbox" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
             <i class="pd-dot" :class="{ on: server?.online }" />
@@ -763,6 +764,9 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           <ul v-if="menuOpen" class="pd-menu-list" role="listbox" aria-label="Server">
             <li v-for="item in servers" :key="item.id" role="option" :aria-selected="item.id === serverId" :class="{ sel: item.id === serverId }" @click="pickServer(item.id)">
               <i class="pd-dot" :class="{ on: item.online }" /><span>{{ item.name }}</span><small v-if="item.owner === false">shared</small>
+            </li>
+            <li v-if="brand.id === 'centurion' && !testMode" role="option" class="pd-menu-test" @click="enterTestMode">
+              <i class="pd-dot" /><span>Test mode (simulated)</span><small>no license needed</small>
             </li>
           </ul>
         </div>
@@ -1042,7 +1046,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 
 <style scoped>
 .pd { max-width: none; width: 100%; margin: 0; padding: 24px 24px 64px 12px; box-sizing: border-box; }
-.pd-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.pd-head { position: relative; z-index: 30; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .pd-head h1 { margin: 0; font-size: 28px; border: 0; }
 .pd-eyebrow { margin: 0 0 2px; color: var(--vp-c-brand-1); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
 .pd-switch { display: flex; align-items: center; gap: 10px; }
@@ -1150,12 +1154,14 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-menu-btn:hover, .pd-menu-btn[aria-expanded='true'] { border-color: var(--pd-accent); box-shadow: 0 0 18px var(--pd-glow); }
 .pd-menu-name { flex: 1; text-align: left; }
 .pd-menu-chev { transition: transform .15s; } .pd-menu-chev.flip { transform: rotate(180deg); }
-.pd-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 100%; margin: 0; padding: 6px; list-style: none; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: rgb(14 5 25 / 96%); box-shadow: 0 18px 40px rgb(0 0 0 / 55%), 0 0 24px rgb(217 70 239 / 15%); backdrop-filter: blur(12px); }
+.pd-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; min-width: 100%; margin: 0; padding: 6px; list-style: none; border: 1px solid var(--vp-c-divider); border-radius: 12px; background: rgb(14 5 25 / 98%); box-shadow: 0 18px 40px rgb(0 0 0 / 65%), 0 0 24px rgb(217 70 239 / 15%); backdrop-filter: blur(12px); }
 .pd-menu-list li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .pd-menu-list li span { flex: 1; }
 .pd-menu-list li small { color: var(--vp-c-text-3); }
 .pd-menu-list li:hover { background: var(--vp-c-brand-soft); }
 .pd-menu-list li.sel { background: linear-gradient(90deg, rgb(217 70 239 / 26%), rgb(139 92 246 / 12%)); }
+.pd-menu-test { margin-top: 4px; border-top: 1px dashed var(--vp-c-divider); padding-top: 12px !important; color: var(--vp-c-brand-1); }
+.pd-menu-test .pd-dot { background: var(--vp-c-brand-1); box-shadow: 0 0 6px var(--vp-c-brand-1); }
 .pd-tabs { border-radius: 16px; background: linear-gradient(180deg, rgb(22 8 38 / 86%), rgb(12 4 22 / 86%)); box-shadow: 0 0 36px rgb(217 70 239 / 10%); backdrop-filter: blur(10px); }
 .pd-logo { width: 100%; aspect-ratio: 1200 / 300; margin: 2px 0 6px; background-repeat: no-repeat; background-size: 100% auto; background-position: 50% 44.5%; -webkit-mask-image: radial-gradient(ellipse at center, #000 58%, transparent 100%); mask-image: radial-gradient(ellipse at center, #000 58%, transparent 100%); }
 .collapsed .pd-logo { display: none; }
@@ -1191,6 +1197,8 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-centurion .pd-menu-btn { background: rgb(34 6 10 / 85%); }
 .pd-centurion .pd-menu-list { background: rgb(22 4 7 / 97%); box-shadow: 0 18px 40px rgb(0 0 0 / 55%), 0 0 24px rgb(200 16 46 / 18%); }
 .pd-centurion .pd-menu-list li.sel { background: linear-gradient(90deg, rgb(200 16 46 / 30%), rgb(212 160 23 / 10%)); }
+.pd-centurion .pd-menu-test { color: #f3cf6b; }
+.pd-centurion .pd-menu-test .pd-dot { background: #d4a017; box-shadow: 0 0 6px #d4a017; }
 .pd-centurion .pd-tabs { background: linear-gradient(180deg, rgb(34 6 10 / 88%), rgb(16 3 5 / 88%)); box-shadow: 0 0 36px rgb(200 16 46 / 12%); }
 .pd-centurion .pd-tabs button:hover { background: rgb(212 160 23 / 10%); }
 .pd-centurion .pd-tabs button.active { background: linear-gradient(90deg, rgb(200 16 46 / 34%), rgb(212 160 23 / 10%)); box-shadow: inset 0 0 0 1px rgb(212 160 23 / 40%), 0 0 18px rgb(200 16 46 / 20%); }
