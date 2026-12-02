@@ -179,4 +179,5 @@ watch(snapshot, value => { if (value?.intervalHours) hours.value = value.interva
 .bw-hist { padding: 8px 0; border-bottom: 1px solid var(--vp-c-divider); font-size: 13px; }
 .bw-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .bw-chip { padding: 2px 8px; border-radius: 999px; background: var(--vp-c-brand-soft); font-size: 12px; }
+@media (max-width: 640px) { .bw-table { display: block; overflow-x: auto; white-space: nowrap; } .bw-row { flex-direction: column; align-items: stretch; } .bw-row label, .bw input { width: 100%; box-sizing: border-box; } }
 </style>

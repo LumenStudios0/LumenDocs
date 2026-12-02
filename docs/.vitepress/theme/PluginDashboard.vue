@@ -8,6 +8,7 @@ import PdBanWave from './PdBanWave.vue'
 import PdLinkGuide from './PdLinkGuide.vue'
 import PdPerformance from './PdPerformance.vue'
 import { brandFor, provideBrand } from './dashboard-brand'
+import { TEST_SERVER_ID, installTestModeMock, uninstallTestModeMock, testModeServer } from './test-mode-mock'
 
 const props = defineProps<{ plugin?: string }>()
 const brand = brandFor(props.plugin)
@@ -89,26 +90,22 @@ const gladiator = computed(() => plugins.value.find(plugin => plugin.id === bran
 const server = computed(() => servers.value.find(item => item.id === serverId.value))
 const can = (perm: string) => !!server.value?.perms?.includes(perm)
 
-// ---- test mode: a simulated server so the Centurion dashboard can be tried with no real server or license ----
-const TEST_SERVER_ID = 'test-mode'
+// ---- test mode: a fully simulated server so the Centurion dashboard can be tried with no real
+// server and no license. Every tab works except Follow cam and Teleport & spectate, which need an
+// actual connected Minecraft client. See test-mode-mock.ts for the simulated data/actions.
 const testMode = ref(false)
-function testServer(): Server {
-  return {
-    id: TEST_SERVER_ID, name: 'Test Server (simulated)', online: true, lastSeenAt: Date.now(), players: 0, tps: 20,
-    pluginVersion: 'test', minecraftVersion: 'test', tokenHint: '----', owner: true,
-    perms: ['perf.view', 'perf.manage'],
-  }
-}
 function enterTestMode() {
+  installTestModeMock(api)
   testMode.value = true
   loading.value = false
   error.value = ''
-  servers.value = [testServer()]
+  servers.value = [testModeServer()]
   serverId.value = TEST_SERVER_ID
   tab.value = 'Performance'
   menuOpen.value = false
 }
 function exitTestMode() {
+  uninstallTestModeMock()
   testMode.value = false
   servers.value = []
   serverId.value = ''
@@ -129,7 +126,7 @@ async function queueWatched() {
     error.value = ''
   } catch (failure: any) { error.value = failure?.message || 'Could not queue the player.' }
 }
-const tabs = computed(() => testMode.value ? TAB_DEFS.filter(def => def.name === 'Performance')
+const tabs = computed(() => testMode.value ? TAB_DEFS.filter(def => !['Follow cam', 'Link a server'].includes(def.name))
   : TAB_DEFS.filter(def => (def.perm === 'perf.view' && brand.id !== 'centurion') ? false : (def.perm === 'any' ? true
   : def.perm === 'link' ? !servers.value.length || can('servers.manage')
   : def.perm === 'actions'
@@ -245,6 +242,7 @@ async function explain() {
 
 async function createServer(auto = false) {
   if (busy.value) return
+  if (testMode.value) { error.value = 'Adding a server is not simulated in test mode — exit test mode to link a real one.'; return }
   busy.value = true
   try {
     const name = servers.value.length ? `Server ${servers.value.length + 1}` : 'My server'
@@ -260,10 +258,12 @@ async function createServer(auto = false) {
   }
 }
 async function rotate(id: string) {
+  if (testMode.value) { newToken.value = 'TEST-MODE-TOKEN-NOT-REAL'; return }
   if (!confirm('Rotate this token? The old token stops working immediately.')) return
   newToken.value = (await accountRequest<{ token: string }>(`${api}/servers/${id}/rotate`, { method: 'POST' })).token
 }
 async function remove(id: string) {
+  if (testMode.value) { exitTestMode(); return }
   if (!confirm('Disconnect this server and delete its token?')) return
   await accountRequest(`${api}/servers/${id}`, { method: 'DELETE' })
   if (serverId.value === id) serverId.value = ''
@@ -742,7 +742,7 @@ onMounted(async () => {
   raf = requestAnimationFrame(loop)
   setTimeout(fit, 1800)
 })
-onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(raf) })
+onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(raf); if (testMode.value) uninstallTestModeMock() })
 </script>
 
 <template>

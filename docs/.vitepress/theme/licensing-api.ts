@@ -9,7 +9,17 @@ export class LicenseApiError extends Error {
 
 const pendingReads = new Map<string, Promise<unknown>>()
 
+// ---- test mode: lets a feature (e.g. the Centurion dashboard) answer specific requests locally,
+// entirely in the browser, with no network call and no sign-in required. See test-mode-mock.ts.
+type MockHandler = (path: string, init: RequestInit) => unknown
+let mockHandler: MockHandler | null = null
+export function setMockHandler(handler: MockHandler | null) { mockHandler = handler }
+
 export async function accountRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (mockHandler) {
+    const mocked = mockHandler(path, init)
+    if (mocked !== undefined) return (mocked instanceof Promise ? await mocked : mocked) as T
+  }
   const token = getDiscordSession()
   if (!token) throw new LicenseApiError('Sign in with Discord to view your license account.', 401)
   const configured = import.meta.env.VITE_DOCS_ASSISTANT_ENDPOINT

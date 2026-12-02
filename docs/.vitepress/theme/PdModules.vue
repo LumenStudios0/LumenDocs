@@ -274,4 +274,5 @@ watch(() => props.base, load)
 .pm-detitem { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vp-c-text-2); }
 .pm-switch input:checked + span::after { transform: translateX(16px); }
 .pm-switch input:disabled + span { cursor: default; opacity: .6; }
+@media (max-width: 640px) { .pm-table { display: block; overflow-x: auto; white-space: nowrap; } .pm-row { flex-direction: column; align-items: stretch; } }
 </style>
