@@ -30,14 +30,19 @@ function startHeroSphere(canvas: HTMLCanvasElement): () => void {
   resize()
   window.addEventListener('resize', resize)
 
-  const RINGS = 64
-  const PER_RING = 96
+  // Lower density on small/mobile viewports to keep this smooth on phones.
+  const isCompact = window.innerWidth < 720
+  const RINGS = isCompact ? 58 : 84
+  const PER_RING = isCompact ? 86 : 130
   const points: Array<{ u: number; v: number; n: number }> = []
   for (let i = 0; i < RINGS; i++) {
     const u = (i / RINGS) * Math.PI * 2
     for (let j = 0; j < PER_RING; j++) {
       const v = (j / PER_RING) * Math.PI * 2
-      const n = Math.sin(u * 5 + v * 3) * 0.5 + Math.sin(u * 11 - v * 7) * 0.28 + Math.sin(v * 17 + u * 2) * 0.16
+      // Layered noise: a slow wave for an organic silhouette, plus a fine high-frequency
+      // layer for the fuzzy, fur-like surface texture of the reference render.
+      const n = Math.sin(u * 5 + v * 3) * 0.45 + Math.sin(u * 11 - v * 7) * 0.25
+        + Math.sin(v * 29 + u * 13) * 0.2 + Math.sin(u * 37 - v * 19) * 0.12
       points.push({ u, v, n })
     }
   }
@@ -50,8 +55,8 @@ function startHeroSphere(canvas: HTMLCanvasElement): () => void {
     const cx = width / 2
     const cy = height / 2
     const scaleBase = Math.min(width, height)
-    const mainRadius = scaleBase * 0.21
-    const tubeRadius = mainRadius * 0.5
+    const mainRadius = scaleBase * 0.26
+    const tubeRadius = mainRadius * 0.56
     const spin = time * 0.00022
     const tilt = 0.52 + Math.sin(time * 0.0001) * 0.04
     const cosY = Math.cos(spin)
@@ -67,7 +72,7 @@ function startHeroSphere(canvas: HTMLCanvasElement): () => void {
     const lz = 0.62 / lightLen
 
     const projected = points.map(p => {
-      const bump = 1 + p.n * 0.045
+      const bump = 1 + p.n * 0.09
       const wobble = Math.sin(spin * 1.6 + p.u * 3) * 0.05
       const v = p.v + wobble
       const ring = (mainRadius + tubeRadius * Math.cos(v)) * bump
@@ -100,18 +105,18 @@ function startHeroSphere(canvas: HTMLCanvasElement): () => void {
       }
     })
     projected.sort((a, b) => a.depth - b.depth)
-    const ambient = 0.22
+    const ambient = 0.16
     for (const p of projected) {
       const shade = ambient + (1 - ambient) * p.lit
-      const specular = Math.pow(p.lit, 6) * 0.7
+      const specular = Math.pow(p.lit, 4.5) * 0.85
       let r = lerp(124, 94, p.mix) * shade
       let g = lerp(63, 196, p.mix) * shade
       let b = lerp(242, 255, p.mix) * shade
       r = lerp(r, 255, specular)
       g = lerp(g, 255, specular)
       b = lerp(b, 255, specular)
-      const size = Math.max(0.5, (0.65 + shade * 1.15) * p.scale) * dpr
-      const alpha = clamp01(0.16 + shade * 0.8) * clamp01(p.scale - 0.05)
+      const size = Math.max(0.55, (0.7 + shade * 1.35) * p.scale) * dpr
+      const alpha = clamp01(0.22 + shade * 0.85) * clamp01(p.scale - 0.05)
       ctx.beginPath()
       ctx.fillStyle = `rgba(${r.toFixed(0)}, ${g.toFixed(0)}, ${b.toFixed(0)}, ${alpha.toFixed(3)})`
       ctx.arc(p.x, p.y, size, 0, Math.PI * 2)
@@ -255,6 +260,10 @@ onUnmounted(() => {
 .launch-title .launch-statement {
   display: inline-block; background-size: 200% 100%;
   background-image: linear-gradient(105deg, #e5d5ff, #b188ff 35%, #8252ed 60%, #dfcaff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: #b188ff;
+  -webkit-text-fill-color: transparent;
   animation: engine-type-reveal 1200ms cubic-bezier(.16,1,.3,1) 140ms both;
 }
 .launch-description { animation: engine-copy-reveal 900ms cubic-bezier(.16,1,.3,1) 300ms both; }
@@ -275,9 +284,9 @@ onUnmounted(() => {
 @keyframes engine-light-pass { 0%,100% { translate: -10% 0; opacity: .3; } 50% { translate: 15% -60px; opacity: 1; } }
 
 @media (max-width: 720px) {
-  .engine-art { transform: none; overflow: clip; }
+  .engine-art { transform: none; overflow: clip; aspect-ratio: auto; width: 100%; height: 280px; }
   .launch-atmosphere { inset: -20px 0; }
-  .engine-stage { max-width: 420px; width: 100%; margin: auto; }
+  .engine-stage { max-width: 420px; width: 100%; height: 280px; margin: 0 auto; }
 }
 
 .launch-label {
