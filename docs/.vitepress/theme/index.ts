@@ -29,7 +29,6 @@ import CommunityForum from './CommunityForum.vue'
 import TrialRequests from './TrialRequests.vue'
 import CompatibilityChecker from './CompatibilityChecker.vue'
 import ErrorGuides from './ErrorGuides.vue'
-import DocBookmarks from './DocBookmarks.vue'
 import SiteDialog from './SiteDialog.vue'
 import StaffKnowledge from './StaffKnowledge.vue'
 import { createSiteDialog, siteDialogKey } from './site-dialog'
@@ -68,7 +67,6 @@ export default {
     app.component('TrialRequests', TrialRequests)
     app.component('CompatibilityChecker', CompatibilityChecker)
     app.component('ErrorGuides', ErrorGuides)
-    app.component('DocBookmarks', DocBookmarks)
     app.component('StaffKnowledge', StaffKnowledge)
   },
   Layout: defineComponent({
@@ -542,7 +540,6 @@ export default {
           h('span', { 'aria-hidden': 'true' }, '/'),
           h('span', { 'aria-current': 'page' }, page.value.title),
           ]),
-          currentPath.value !== '/bookmarks' && h(DocBookmarks),
         ],
         'layout-top': () => [
           h('div', { class: 'lumen-route-sweep', 'aria-hidden': 'true' }),

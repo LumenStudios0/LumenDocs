@@ -130,7 +130,7 @@ An older Worker returns `Not found` for new `/community/*` routes. The website t
 
 | Feature | Required connection |
 | --- | --- |
-| Documentation, navigation, compatibility checker, local error search, bookmarks, music and paper lanterns | No Worker |
+| Documentation, navigation, compatibility checker, local error search, music and paper lanterns | No Worker |
 | Discord sign-in and verified staff/owner access | OAuth Worker and Discord credentials |
 | Website tickets, replies, edits, assignment/labels, Community Support forum and known issues, in-app notifications/preferences | Updated website Worker and migrated D1 database |
 | Live service status, automatic probes and staff overrides | Updated website Worker, D1 and five-minute cron |
@@ -144,4 +144,4 @@ Status badges keep text labels and use light/dark palettes: operational/resolved
 
 Staff replies use a purple outlined card and a SUPPORT tag beside the author name in customer and staff conversations. This distinction uses the server-provided reply staff flag, not the viewer's role or the author's display name.
 
-The compatibility checker at `/getting-started/compatibility` covers identified studio plugins and upcoming/unverified projects using pinned repository manifest evidence. It distinguishes declared Java/API/dependency requirements from actual runtime testing. `/error-guides` searches known messages locally, without uploading logs. Documentation bookmarks at `/bookmarks` also remain in local browser storage and need no sign-in. Run `npm run test:website`, `npm run test:licensing`, and `npm run test:worker` before publishing.
+The compatibility checker at `/getting-started/compatibility` covers identified studio plugins and upcoming/unverified projects using pinned repository manifest evidence. It distinguishes declared Java/API/dependency requirements from actual runtime testing. `/error-guides` searches known messages locally, without uploading logs. Run `npm run test:website`, `npm run test:licensing`, and `npm run test:worker` before publishing.

@@ -119,7 +119,6 @@ export default defineConfig({
             { text: 'Plugin catalog', link: '/plugins/' },
             { text: 'Troubleshooting', link: '/troubleshooting' },
             { text: 'Searchable error guides', link: '/error-guides' },
-            { text: 'My bookmarks', link: '/bookmarks' },
           ],
         },
         {
