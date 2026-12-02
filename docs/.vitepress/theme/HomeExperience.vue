@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import GhostFibers from './GhostFibers.vue'
 
 const experienceRoot = ref<HTMLElement | null>(null)
 const sphereCanvas = ref<HTMLCanvasElement | null>(null)
@@ -192,9 +193,16 @@ onUnmounted(() => {
   <div ref="experienceRoot" class="home-experience">
     <section class="launch" aria-labelledby="launch-title" @pointermove="handleHeroPointer" @pointerleave="resetHeroPointer">
       <div class="launch-atmosphere" aria-hidden="true">
-        <div class="launch-grid" />
-        <div class="launch-beam launch-beam-one" /><div class="launch-beam launch-beam-two" />
-        <div class="launch-scan" />
+        <GhostFibers
+          glow-color="#7b3ff2"
+          secondary-color="#3f8dff"
+          :particles="0.35"
+          :glow="0.55"
+          :brightness="0.9"
+          :vignette="0.45"
+          :sparkle="0.4"
+          hover-effect="focus"
+        />
       </div>
 
       <div class="engine-stage" aria-label="Lumen Studios illustration">
@@ -245,18 +253,14 @@ onUnmounted(() => {
 }
 
 .launch-copy { position: relative; z-index: 1; }
-.launch-atmosphere { position: absolute; inset: -40px -32px; overflow: hidden; z-index: -1; pointer-events: none; }
-.launch-grid {
-  position: absolute; inset: 0;
-  background-image: linear-gradient(rgb(149 108 255 / 10%) 1px, transparent 1px), linear-gradient(90deg, rgb(149 108 255 / 10%) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse at 35% 44%, black, transparent 68%);
-  opacity: 0.55;
+.launch-atmosphere {
+  position: absolute;
+  inset: -40px -32px;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse at 35% 44%, black, transparent 72%);
 }
-.launch-beam { position: absolute; width: 80%; height: 170px; background: linear-gradient(90deg, transparent, #9c57ff25, #cab0ff35, transparent); transform: rotate(-35deg); filter: blur(28px); animation: engine-light-pass 14s ease-in-out infinite; }
-.launch-beam-one { top: 8%; left: 15%; }
-.launch-beam-two { bottom: 10%; right: 0; animation-delay: -7s; opacity: .5; }
-.launch-scan { position: absolute; inset: 0; background: linear-gradient(transparent, #b990ff12, transparent); height: 100px; animation: engine-scan 9s cubic-bezier(.45,0,.55,1) infinite; }
 .launch-title .launch-statement {
   display: inline-block; background-size: 200% 100%;
   background-image: linear-gradient(105deg, #e5d5ff, #b188ff 35%, #8252ed 60%, #dfcaff);
@@ -280,8 +284,6 @@ onUnmounted(() => {
 @keyframes engine-type-reveal { from { opacity: 0; clip-path: inset(0 0 100% 0); transform: translateY(45px) rotateX(18deg); } to { opacity: 1; clip-path: inset(0); transform: none; } }
 @keyframes engine-copy-reveal { from { opacity: 0; transform: translateY(24px); filter: blur(4px); } to { opacity: 1; transform: none; filter: blur(0); } }
 @keyframes engine-stage-enter { from { opacity: 0; transform: rotateY(-18deg) translateY(45px) scale(.86); } to { opacity: 1; transform: none; } }
-@keyframes engine-scan { 0%,100% { translate: 0 -100px; opacity: 0; } 15%,85% { opacity: 1; } 90% { translate: 0 700px; opacity: 0; } }
-@keyframes engine-light-pass { 0%,100% { translate: -10% 0; opacity: .3; } 50% { translate: 15% -60px; opacity: 1; } }
 
 @media (max-width: 720px) {
   .engine-art { transform: none; overflow: clip; aspect-ratio: auto; width: 100%; height: 280px; }
