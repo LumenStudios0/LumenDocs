@@ -25,8 +25,9 @@ export async function accountRequest<T>(path: string, init: RequestInit = {}): P
   const configured = import.meta.env.VITE_DOCS_ASSISTANT_ENDPOINT
   if (!configured) throw new LicenseApiError(await visibleServiceError('The customer licensing endpoint is not configured.', 0, 'licensing'))
   const url = new URL(configured, window.location.origin)
-  url.pathname = url.pathname.replace(/\/chat\/?$/, '').replace(/\/$/, '') + path
-  url.search = ''
+  const [pathOnly, query = ''] = path.split('?')
+  url.pathname = url.pathname.replace(/\/chat\/?$/, '').replace(/\/$/, '') + pathOnly
+  url.search = query
   const readKey = `${token}:${url}`
   if (!init.method || init.method === 'GET') {
     const pending = pendingReads.get(readKey)
