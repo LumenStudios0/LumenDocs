@@ -11,6 +11,7 @@ import { activeOwnership, activeRegistry, delegatedProducts } from './loyalty.js
 import { reportStatements, reportStatusFeed, reportRoutes } from './plugin-dashboard-reports.js'
 import { moduleStatements, moduleRoutes } from './plugin-dashboard-modules.js'
 import { banwaveStatements, banwaveRoutes } from './plugin-dashboard-banwave.js'
+import { checkLogStatements, pluginLogsRoute } from './plugin-dashboard-checklogs.js'
 import {
   PERMISSIONS, STAFF_PERMISSIONS as EXTRA_STAFF_PERMISSIONS, EXTRA_COMMAND_PERMS, ownerRoutes, serverExtraRoutes, overviewFor,
   syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, linkCodeRoute, linkCodeClaimRoute, cleanupExtra,
@@ -22,7 +23,7 @@ export const DASHBOARD_PLUGINS = [
   { id: 'centurion', name: 'Centurion', ready: true, blurb: 'Live MSPT, lag shield, memory and chunk pre-generation, plus built-in security.' },
   { id: 'sentinel', name: 'Sentinel', ready: false, blurb: 'Coming soon.' },
 ]
-const PLUGIN_IDS = new Set(DASHBOARD_PLUGINS.map(plugin => plugin.id))
+export const PLUGIN_IDS = new Set(DASHBOARD_PLUGINS.map(plugin => plugin.id))
 const READY_IDS = new Set(DASHBOARD_PLUGINS.filter(plugin => plugin.ready).map(plugin => plugin.id))
 const PLUGIN_NAMES = Object.fromEntries(DASHBOARD_PLUGINS.map(plugin => [plugin.id, plugin.name]))
 // Owning any dashboard plugin makes you a dashboard owner (roles, trusted users and staff links are per account).
@@ -309,6 +310,7 @@ export async function pluginSync(request, env, origin, deps, pluginId = 'gladiat
   statements.push(...reportStatements(env, server, now, data.reports, data.reportUpdates))
   statements.push(...moduleStatements(env, server, now, data.modules))
   statements.push(...banwaveStatements(env, server, now, data.banwave))
+  statements.push(...checkLogStatements(env, server, now, data.checkLogs))
   statements.push(...syncStatements(env, server, now, players, info, info.tps == null ? null : round(num(info.tps, 0, 40), 2)))
   if (pluginId === 'centurion') statements.push(...perfStatements(env, server, now, data.perf))
   await env.COMMUNITY_DB.batch(statements)
@@ -402,6 +404,18 @@ async function explainIncident(env, auth, row, send) {
 // ---------------------------------------------------------------------------------------------
 // Browser -> Worker
 // ---------------------------------------------------------------------------------------------
+// GET /plugin-dashboard/staff/plugin-logs/:category[/summary] - see plugin-dashboard-checklogs.js.
+// Staff-only and cross-customer by design, so it is authenticated the same way as the rest of the
+// dashboard but deliberately does NOT go through pluginDashboard()'s per-server ownership checks.
+async function staffPluginLogsRoute(request, env, origin, path, deps) {
+  const send = (payload, status = 200) => deps.respond(payload, status, origin)
+  if (!env.COMMUNITY_DB) return send({ error: 'Dashboard storage is not configured.' }, 503)
+  const auth = await authenticate(request, env, deps)
+  if (auth.error) return send({ error: auth.error }, auth.status)
+  const parts = path.replace(/^\/plugin-dashboard\/staff\/plugin-logs\/?/, '').split('/').filter(Boolean)
+  return pluginLogsRoute(request, env, auth, parts, send, PLUGIN_IDS)
+}
+
 export async function pluginDashboard(request, env, origin, path, deps) {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (!env.COMMUNITY_DB) return send({ error: 'Dashboard storage is not configured.' }, 503)
@@ -714,6 +728,7 @@ export async function handlePluginDashboard(request, env, origin, path, deps) {
     if (rest.startsWith('/link')) return linkRoute(request, env, origin, deps, ownedPluginIds, plugin)
   }
   if (path === '/plugin-dashboard/link-code') return linkCodeClaimRoute(request, env, origin, deps, ownedPluginIds)
+  if (path.startsWith('/plugin-dashboard/staff/plugin-logs/')) return staffPluginLogsRoute(request, env, origin, path, deps)
   return pluginDashboard(request, env, origin, path, deps)
 }
 

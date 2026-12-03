@@ -454,3 +454,51 @@ test('ban wave snapshots sync, commands are validated and permissioned', async t
   assert.equal(run.delay, 30)
   assert.equal(typeof run.by, 'string')
 })
+
+test('check-log telemetry syncs with no player data and only staff can read the "Plugin Logs" category', async t => {
+  const { env, call } = await fixture(t)
+  const created = await call('/plugin-dashboard/gladiator/servers', { method: 'POST', body: { name: 'Survival' } })
+  const serverId = created.data.server.id
+  const sync = async body => {
+    const response = await handlePluginDashboard(new Request('https://lumenstudio.fyi/api/plugin/gladiator/sync', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + created.data.token }, body: JSON.stringify(body),
+    }), env, 'https://lumenstudio.fyi', '/plugin/gladiator/sync', { respond: (d, s) => new Response(JSON.stringify(d), { status: s }) })
+    return { status: response.status, data: await response.json() }
+  }
+
+  const now = Date.now()
+  const synced = await sync({
+    players: [],
+    checkLogs: {
+      periodStart: now - 3600000, periodEnd: now,
+      checks: { antifly: 12, antispeed: 3, '../bad name': 99, antiesp: -5 },
+    },
+  })
+  assert.equal(synced.status, 200)
+  const stored = (await env.COMMUNITY_DB.prepare('SELECT check_name, count FROM pd_check_logs WHERE server_id = ?').bind(serverId).all()).results
+  assert.deepEqual(new Set(stored.map(row => row.check_name)), new Set(['antifly', 'antispeed']), 'an invalid name and a non-positive count are both dropped')
+  assert.deepEqual(new Set(stored.map(row => row.count)), new Set([12, 3]))
+  for (const row of stored) {
+    assert.equal('player' in row, false)
+    assert.equal('u' in row, false)
+    assert.equal('ip' in row, false)
+  }
+
+  // Not staff: the license owner themselves cannot read the cross-customer staff view.
+  const asOwner = await call('/plugin-dashboard/staff/plugin-logs/gladiator')
+  assert.equal(asOwner.status, 403)
+
+  env.ADMIN_DISCORD_IDS = OWNER
+  const summary = await call('/plugin-dashboard/staff/plugin-logs/gladiator/summary')
+  assert.equal(summary.status, 200)
+  const byCheck = Object.fromEntries(summary.data.checks.map(row => [row.check, row.total]))
+  assert.equal(byCheck.antifly, 12)
+  assert.equal(byCheck.antispeed, 3)
+
+  const page = await call('/plugin-dashboard/staff/plugin-logs/gladiator')
+  assert.equal(page.status, 200)
+  assert.equal(page.data.total, 2)
+  assert.ok(page.data.items.every(item => !('serverOwner' in item) && !('playerName' in item)))
+
+  assert.equal((await call('/plugin-dashboard/staff/plugin-logs/not-a-real-category')).status, 404)
+})

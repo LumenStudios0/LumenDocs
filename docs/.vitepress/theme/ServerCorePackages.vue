@@ -16,81 +16,88 @@ interface Tier {
   premium?: boolean
 }
 
+// Prices below are ~15% off their previous ranges (rounded to clean figures), and each tier now
+// includes more plugins, configurations and GUIs than before.
 const tiers: Tier[] = [
   {
     id: 'basic',
     name: 'Basic',
-    priceLabel: '$60–$90',
+    priceLabel: '$50–$75',
     supportMonths: 1,
     tagline: 'A clean, working server, fast.',
     features: [
-      '6 plugins',
-      '3 configurations',
-      '1 custom GUI',
+      '8 plugins',
+      '4 configurations',
+      '2 custom GUIs',
       'Basic permissions setup',
       'Basic economy setup',
+      'Basic rank setup',
     ],
   },
   {
     id: 'intermediate',
     name: 'Intermediate',
-    priceLabel: '$130–$170',
+    priceLabel: '$110–$145',
     supportMonths: 3,
     tagline: 'The most-requested setup.',
     mostPopular: true,
     features: [
-      '10 plugins',
-      '6 configurations',
-      '3 custom GUIs',
+      '13 plugins',
+      '8 configurations',
+      '4 custom GUIs',
       'Custom scoreboard',
       'Custom tablist',
+      'Custom join/leave messages',
     ],
   },
   {
     id: 'pro',
     name: 'Pro',
-    priceLabel: '$220–$280',
+    priceLabel: '$185–$240',
     supportMonths: 5,
     tagline: 'A real economy server, built out.',
     features: [
-      '15 plugins',
-      '10 configurations',
-      '5 custom GUIs',
+      '18 plugins',
+      '12 configurations',
+      '6 custom GUIs',
       'Advanced economy',
       'Crate system',
       'Rank system',
+      'Leaderboard system',
     ],
   },
   {
     id: 'elite',
     name: 'Elite',
-    priceLabel: '$340–$420',
+    priceLabel: '$290–$355',
     supportMonths: 5,
     tagline: 'Built to hold a real player base.',
     features: [
-      '20 plugins',
-      '15 configurations',
-      '8 custom GUIs',
+      '25 plugins',
+      '18 configurations',
+      '10 custom GUIs',
       'Advanced moderation',
       'Custom menus',
       'Server optimization',
+      'Custom resource pack integration',
     ],
   },
   {
     id: 'enterprise',
     name: 'Enterprise',
-    priceLabel: '$500+',
+    priceLabel: '$425+',
     supportMonths: 5,
     tagline: 'A full network, built from the ground up.',
     premium: true,
     features: [
-      '30 plugins',
-      '20 configurations',
-      '12 custom GUIs',
+      '35 plugins',
+      '24 configurations',
+      '15 custom GUIs',
       'Network integration',
       'Custom systems',
       'Advanced optimization',
       'Dedicated setup',
+      'Multi-server proxy setup',
     ],
   },
 ]
@@ -100,6 +107,7 @@ const MAX_EXTRA_MONTHS = 36
 
 const selectedTierId = ref<string | null>(null)
 const extraMonths = ref(0)
+const deadline = ref('')
 const extraDetails = ref('')
 const estimateShown = ref(false)
 const aiExtraPrice = ref(0)
@@ -107,6 +115,7 @@ const aiExtraDays = ref(0)
 const aiNote = ref('')
 const aiReviewing = ref(false)
 const aiReviewError = ref('')
+const showIntakeModal = ref(false)
 
 const selectedTier = computed(() => tiers.find(t => t.id === selectedTierId.value) || null)
 
@@ -114,10 +123,26 @@ function selectTier(id: string) {
   selectedTierId.value = id
   estimateShown.value = false
   extraMonths.value = 0
+  deadline.value = ''
+  extraDetails.value = ''
   aiExtraPrice.value = 0
   aiExtraDays.value = 0
   aiNote.value = ''
   aiReviewError.value = ''
+  showIntakeModal.value = true
+}
+
+function editIntake() {
+  showIntakeModal.value = true
+}
+
+function closeIntake() {
+  showIntakeModal.value = false
+}
+
+async function submitIntake() {
+  showIntakeModal.value = false
+  await runEstimate()
 }
 
 function stepMonths(delta: number) {
@@ -146,7 +171,8 @@ async function runEstimate() {
   estimateShown.value = true
   aiReviewError.value = ''
   const details = extraDetails.value.trim()
-  if (!details) {
+  const deadlineValue = deadline.value.trim()
+  if (!details && !deadlineValue) {
     aiExtraPrice.value = 0
     aiExtraDays.value = 0
     aiNote.value = ''
@@ -161,6 +187,7 @@ async function runEstimate() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         details,
+        deadline: deadlineValue,
         picks: `Server Core package: ${selectedTier.value.name} (${selectedTier.value.features.join(', ')})`,
       }),
     })
@@ -202,6 +229,7 @@ function buildSummary() {
     `Included support: ${tier.supportMonths} month${tier.supportMonths === 1 ? '' : 's'}`,
     `Estimated package price: ${tier.priceLabel}`,
   ]
+  if (deadline.value.trim()) lines.push(`Deadline: ${deadline.value.trim()}`)
   if (extraMonths.value > 0) {
     lines.push(`Additional support requested: ${extraMonths.value} month${extraMonths.value === 1 ? '' : 's'} (+$${addonCost.value.toFixed(2)} at $${EXTRA_MONTH_PRICE}/month)`)
   }
@@ -305,21 +333,14 @@ async function requestPackage() {
           </div>
         </div>
 
-        <label class="corepkg-details">
-          <span>Any extra details?</span>
-          <textarea
-            v-model="extraDetails"
-            maxlength="10000"
-            rows="4"
-            placeholder="Anything about your server that didn't fit above — plugin names, theme, deadlines."
-          />
-          <span class="estimator-count">{{ extraDetails.length }} / 10000</span>
-        </label>
+        <div v-if="estimateShown" class="corepkg-intake-summary">
+          <p v-if="deadline.trim()"><strong>Deadline:</strong> {{ deadline.trim() }}</p>
+          <p v-if="extraDetails.trim()"><strong>Anything else:</strong> {{ extraDetails.trim() }}</p>
+          <button type="button" class="corepkg-edit-btn" @click="editIntake">Edit deadline / details</button>
+        </div>
 
-        <div class="estimator-action">
-          <button type="button" class="estimator-estimate-btn" :disabled="aiReviewing" @click="runEstimate">
-            {{ aiReviewing ? 'Reviewing your details…' : 'Estimate price and time' }}
-          </button>
+        <div v-if="aiReviewing" class="estimator-action">
+          <span class="estimator-signin-hint">Reviewing your details…</span>
         </div>
 
         <transition name="estimator-reveal">
@@ -362,6 +383,32 @@ async function requestPackage() {
         </transition>
       </div>
     </transition>
+
+    <div v-if="showIntakeModal && selectedTier" class="corepkg-modal-backdrop" @click.self="closeIntake">
+      <div class="corepkg-modal" role="dialog" aria-modal="true" :aria-label="`${selectedTier.name} package details`">
+        <h4>{{ selectedTier.name }} package</h4>
+        <label class="corepkg-modal-field">
+          <span>Deadline</span>
+          <input v-model="deadline" type="text" maxlength="200" placeholder="e.g. need this by Dec 20, or no rush">
+        </label>
+        <label class="corepkg-modal-field">
+          <span>Anything else?</span>
+          <textarea
+            v-model="extraDetails"
+            maxlength="10000"
+            rows="4"
+            placeholder="Anything about your server that didn't fit above — plugin names, theme, must-haves."
+          />
+          <span class="estimator-count">{{ extraDetails.length }} / 10000</span>
+        </label>
+        <div class="corepkg-modal-actions">
+          <button type="button" class="corepkg-modal-cancel" @click="closeIntake">Cancel</button>
+          <button type="button" class="estimator-estimate-btn" :disabled="aiReviewing" @click="submitIntake">
+            {{ aiReviewing ? 'Reviewing…' : 'Next' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -575,26 +622,114 @@ async function requestPackage() {
   font-size: 0.85rem;
 }
 
-.corepkg-details {
+.corepkg-intake-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  padding: 12px 14px;
+  border: 1px solid var(--lumen-card-border);
+  border-radius: 10px;
+  background: var(--vp-c-brand-soft);
+}
+
+.corepkg-intake-summary p {
+  margin: 0;
+}
+
+.corepkg-edit-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  background: transparent;
+  border: 1px dashed var(--lumen-card-border);
+  color: var(--lumen-card-muted);
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.corepkg-edit-btn:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.corepkg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 10, 16, 0.55);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 100;
+}
+
+.corepkg-modal {
+  width: 100%;
+  max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--vp-c-bg);
+  border: 1.5px solid var(--lumen-card-border);
+  border-radius: 16px;
+  padding: 24px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.45);
+}
+
+.corepkg-modal h4 {
+  margin: 0;
+  border: none;
+  padding: 0;
+  font-size: 1.1rem;
+}
+
+.corepkg-modal-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.corepkg-details span {
+.corepkg-modal-field span {
   font-size: 0.85rem;
   color: var(--lumen-card-muted);
 }
 
-.corepkg-details textarea {
+.corepkg-modal-field input,
+.corepkg-modal-field textarea {
   width: 100%;
   resize: vertical;
   border: 1px solid var(--lumen-card-border);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 10px 14px;
   font: inherit;
+  font-size: 0.9rem;
   background: transparent;
   color: inherit;
+}
+
+.corepkg-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.corepkg-modal-cancel {
+  background: transparent;
+  border: 1px solid var(--lumen-card-border);
+  color: inherit;
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.corepkg-modal-cancel:hover {
+  border-color: var(--lumen-card-hover);
 }
 
 /* Shared with CommissionEstimator.vue's visual language, kept local since styles are scoped. */

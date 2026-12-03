@@ -19,7 +19,7 @@ Want your whole server set up, not just one plugin? Pick a tier below — each o
 
 ## Build a single plugin
 
-Check off what your plugin needs. The more you add, the more a volume discount chips off the total — spend $20+ for 10% off, $50+ for 20% off, $100+ for 30% off. Get an estimate, then send it straight to us as a commission request.
+Tell us the plugin's name, your deadline, a target price if you have one in mind, and what it should do. We'll give you an automatic price and time estimate, then you can send it straight to us as a commission request.
 
 <CommissionEstimator />
 

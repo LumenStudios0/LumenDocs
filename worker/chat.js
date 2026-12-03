@@ -1,7 +1,7 @@
 import { handleCommunity, runCommunityChecks } from './community.js'
 import { handlePluginDashboard, cleanupPluginDashboard } from './plugin-dashboard.js'
 import { adminPermission, getAdminRole, getStaffMembers, hasPermission, higherStaffRecipients, rememberMember, resolveAccess, websiteAdminApi } from './access-control.js'
-import { publicAssistant, cleanupAssistant, reviewCommissionDetails } from './assistant.js'
+import { publicAssistant, cleanupAssistant, reviewCommissionDetails, estimateCommission } from './assistant.js'
 import { claimDiscordPurchases, submitBuiltByBitClaim } from './builtbybit.js'
 import { handleProductTools } from './product-tools.js'
 import { staffAssistant } from './staff-assistant.js'
@@ -1145,6 +1145,7 @@ export default {
       path !== '/reports' &&
       path !== '/dinosaur-discoveries' &&
       path !== '/commissions/estimate-review' &&
+      path !== '/commissions/estimate' &&
       !path.startsWith('/community') &&
       !path.startsWith('/studio/') &&
       !path.startsWith('/plugin/') &&
@@ -1310,6 +1311,15 @@ export default {
       catch (error) {
         console.error('Commission review request failed:', error instanceof Error ? error.message : 'Unknown error')
         return respond({ extra_price: 0, extra_days: 0, note: 'Automatic review is temporarily unavailable; staff will review this by hand.' }, 200, origin)
+      }
+    }
+
+    if (path === '/commissions/estimate') {
+      if (request.method !== 'POST') return respond({ error: 'Method not allowed' }, 405, origin)
+      try { return await estimateCommission(request, env, origin, { respond }) }
+      catch (error) {
+        console.error('Commission estimate request failed:', error instanceof Error ? error.message : 'Unknown error')
+        return respond({ price: 0, days: 0, note: 'Automatic estimate is temporarily unavailable; staff will review this by hand.' }, 200, origin)
       }
     }
 
