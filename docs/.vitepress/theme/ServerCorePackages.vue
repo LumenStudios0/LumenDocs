@@ -26,7 +26,7 @@ const tiers: Tier[] = [
     supportMonths: 1,
     tagline: 'A clean, working server, fast.',
     features: [
-      '8 plugins',
+      '15 plugins',
       '4 configurations',
       '2 custom GUIs',
       'Basic permissions setup',
@@ -42,7 +42,7 @@ const tiers: Tier[] = [
     tagline: 'The most-requested setup.',
     mostPopular: true,
     features: [
-      '13 plugins',
+      '25 plugins',
       '8 configurations',
       '4 custom GUIs',
       'Custom scoreboard',
@@ -57,7 +57,7 @@ const tiers: Tier[] = [
     supportMonths: 5,
     tagline: 'A real economy server, built out.',
     features: [
-      '18 plugins',
+      '35 plugins',
       '12 configurations',
       '6 custom GUIs',
       'Advanced economy',
@@ -73,7 +73,7 @@ const tiers: Tier[] = [
     supportMonths: 5,
     tagline: 'Built to hold a real player base.',
     features: [
-      '25 plugins',
+      '45 plugins',
       '18 configurations',
       '10 custom GUIs',
       'Advanced moderation',
@@ -90,7 +90,7 @@ const tiers: Tier[] = [
     tagline: 'A full network, built from the ground up.',
     premium: true,
     features: [
-      '35 plugins',
+      '50+ plugins',
       '24 configurations',
       '15 custom GUIs',
       'Network integration',
