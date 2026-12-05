@@ -35,5 +35,9 @@ database_name = "lumen-community"
 database_id = "REPLACE_WITH_PROVISIONED_D1_DATABASE_ID"
 migrations_dir = "worker/migrations/community"
 
+[[r2_buckets]]
+binding = "COMMISSION_FILES"
+bucket_name = "lumen-commission-files"
+
 [triggers]
 crons = ["*/5 * * * *"]

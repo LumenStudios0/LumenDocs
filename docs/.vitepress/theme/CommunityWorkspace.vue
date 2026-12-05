@@ -235,6 +235,37 @@ async function saveRating() {
   } catch (e) { if (captured === getDiscordSession()) error.value = e instanceof Error ? e.message : 'Could not save rating.' }
   finally { submitting.value = false }
 }
+async function downloadCommissionDelivery() {
+  if (!selected.value || submitting.value) return
+  const id = selected.value.id
+  const filename = selected.value.commission?.deliveryFilename
+  if (!filename) return
+  const configured = import.meta.env.VITE_DOCS_ASSISTANT_ENDPOINT
+  const token = getDiscordSession()
+  if (!configured || !token) { error.value = 'Connect your Discord account to download this file.'; return }
+  submitting.value = true; error.value = ''
+  try {
+    const url = new URL(configured, window.location.origin)
+    url.pathname = url.pathname.replace(/\/chat\/?$/, '').replace(/\/$/, '') + '/community/tickets/' + encodeURIComponent(id) + '/commission-delivery'
+    url.search = ''
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(result?.error || `Download failed (${response.status}).`)
+    }
+    const bytes = await response.arrayBuffer()
+    const objectUrl = URL.createObjectURL(new Blob([bytes]))
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = filename
+    document.body.append(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  } catch (requestError) {
+    error.value = requestError instanceof Error ? requestError.message : 'Could not download the file.'
+  } finally { submitting.value = false }
+}
 async function payCommission() {
   if (!selected.value || submitting.value) return
   const id = selected.value.id
@@ -343,7 +374,7 @@ onUnmounted(() => { generation++; clearInterval(timer); window.removeEventListen
         <header class="ticket-heading"><p class="website-kicker">TICKET {{ selected.id.slice(0, 8) }}</p><h3>{{ selected.title }}</h3><p class="website-meta"><span class="website-badge" :data-status="selected.status">{{ selected.status === 'waiting' ? 'Waiting for your reply' : selected.status }}</span>{{ selected.type }} · {{ selected.productId || 'General' }}</p><p class="website-note">Opened by {{ selected.customerName }} · {{ communityDate(selected.createdAt) }}<br>Assigned to {{ selected.assignedTo?.name || 'the support team' }}</p><p class="website-note">Estimated wait time: {{ selected.estimatedWait?.label || 'Estimating…' }} <span v-if="selected.estimatedWait?.basis">· {{ selected.estimatedWait.basis }}</span> · Estimate, not a guarantee.</p><div class="ticket-labels"><span v-for="label in selected.labels" :key="label" class="website-badge">{{ label }}</span></div></header>
         <form v-if="editing" @submit.prevent="saveTicketDetails"><label>Ticket title<input v-model="editTitle" required minlength="3" maxlength="160"></label><label>Details<textarea v-model="editBody" required minlength="5" maxlength="8000" rows="6" /></label><div class="website-actions"><button class="website-primary" type="submit" :disabled="submitting">Save changes</button><button type="button" :disabled="submitting" @click="editing = false">Cancel</button></div></form>
         <div v-else-if="selected.type === 'commission' && selected.commission?.status === 'awaiting_payment'" class="website-panel commission-pay-panel"><p class="website-note">This commission has been priced at <strong>${{ (selected.commission.priceCents / 100).toFixed(2) }}</strong>.</p><button class="website-primary" type="button" :disabled="submitting" @click="payCommission">{{ submitting ? 'Opening payment…' : 'Pay now' }}</button></div>
-        <article v-else class="ticket-message"><p class="website-meta">{{ selected.customerName }} · Original request</p><RichContent :text="selected.body" /><p v-if="selected.serverSoftware" class="website-note">{{ selected.serverSoftware }} · Minecraft {{ selected.minecraftVersion }}</p><p v-if="selected.commission?.status === 'paid'" class="website-note">Paid · ${{ (selected.commission.priceCents / 100).toFixed(2) }}<span v-if="selected.commission.paidAt"> · {{ communityDate(selected.commission.paidAt) }}</span></p><button v-if="selected.status !== 'closed'" type="button" :disabled="submitting" @click="startEditing">Edit ticket details</button></article>
+        <article v-else class="ticket-message"><p class="website-meta">{{ selected.customerName }} · Original request</p><RichContent :text="selected.body" /><p v-if="selected.serverSoftware" class="website-note">{{ selected.serverSoftware }} · Minecraft {{ selected.minecraftVersion }}</p><p v-if="selected.commission?.status === 'paid'" class="website-note">Paid · ${{ (selected.commission.priceCents / 100).toFixed(2) }}<span v-if="selected.commission.paidAt"> · {{ communityDate(selected.commission.paidAt) }}</span></p><button v-if="selected.commission?.deliveryFilename" class="website-primary" type="button" :disabled="submitting" @click="downloadCommissionDelivery">{{ submitting ? 'Downloading…' : `Download ${selected.commission.deliveryFilename}` }}</button><button v-if="selected.status !== 'closed'" type="button" :disabled="submitting" @click="startEditing">Edit ticket details</button></article>
         <div class="ticket-thread"><article v-for="item in replies" :key="item.id" class="ticket-message" :class="{ 'ticket-message-staff': item.staff }"><p class="website-meta"><span class="ticket-author"><MemberIdentity :name="item.authorName" :profile="item.profile" /><span v-if="item.staff" class="ticket-support-badge">Support</span><span v-else class="website-badge">Customer</span></span><time :datetime="item.createdAt">{{ communityDate(item.createdAt) }}</time></p><RichContent :text="item.body" /></article></div>
         <p v-if="!replies.length" class="website-note">Your request is with the support team. Replies will appear here and in your notification center.</p>
         <form v-if="selected.status !== 'closed'" @submit.prevent="sendReply"><label>Reply<RichEditor v-model="reply" required :rows="4" :disabled="submitting" /></label><button class="website-primary" type="submit" :disabled="submitting || !reply.trim()">Send reply</button></form>

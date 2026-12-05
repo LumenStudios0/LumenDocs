@@ -6,6 +6,7 @@ import { activityCustomerName, estimatedWait, staffEditorEligibilitySql, ticketW
 import { messageProfiles } from './profiles.js'
 import { ticketClosureStatements } from './staff-progression.js'
 import { createCommissionCheckout, setCommissionPrice } from './commission-payments.js'
+import { startCommissionDelivery, uploadCommissionDeliveryPart, completeCommissionDelivery, cancelCommissionDelivery, streamCommissionDelivery } from './commission-delivery.js'
 
 const STATUS_VALUES = new Set(['operational', 'degraded', 'outage', 'maintenance'])
 const SERVICES = [
@@ -61,6 +62,8 @@ function ticketView(row, staff = false, estimates = {}) {
       priceCents: row.commission_price_cents ?? null,
       status: row.commission_payment_status || 'none',
       paidAt: row.commission_paid_at ?? null,
+      deliveryFilename: row.commission_delivery_filename ?? null,
+      deliveredAt: row.commission_delivered_at ?? null,
     } } : {}),
     ...(staff ? { customerDiscordId: row.owner_id } : {}),
   }
@@ -1167,6 +1170,21 @@ export async function handleCommunity(request, env, origin, path, deps) {
       if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
       return json(request, { url: result.url }, 200, deps.respond)
     }
+    match = suffix.match(/^\/tickets\/([0-9a-f-]{36})\/commission-delivery$/i)
+    if (match && request.method === 'GET') {
+      const result = await streamCommissionDelivery(env, { ticketId: match[1], requesterId: user.id, isStaff: hasPermission(access, 'tickets.view') })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return new Response(result.body, { headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${result.filename}"`,
+        'Content-Length': String(result.size),
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length',
+        Vary: 'Origin',
+      } })
+    }
     if (suffix === '/preferences' && ['GET', 'PUT'].includes(request.method)) return preferences(request, env, user, deps)
     if (suffix === '/notifications' && request.method === 'GET') return notifications(request, env, url, user, deps, false)
     if (suffix === '/notifications/read-all' && request.method === 'POST') return markAllRead(request, env, user, deps)
@@ -1201,6 +1219,37 @@ export async function handleCommunity(request, env, origin, path, deps) {
       if (parsed.error) return json(request, { error: parsed.error }, parsed.status, deps.respond)
       const priceCents = Number(parsed.value?.priceCents)
       const result = await setCommissionPrice(env, { ticketId: match[1], priceCents, staffId: user.id })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return json(request, result, 200, deps.respond)
+    }
+    match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})\/commission-delivery\/start$/i)
+    if (match && request.method === 'POST') {
+      const parsed = await bodyJson(request)
+      if (parsed.error) return json(request, { error: parsed.error }, parsed.status, deps.respond)
+      const result = await startCommissionDelivery(env, {
+        ticketId: match[1], filename: parsed.value?.filename, totalSize: Number(parsed.value?.totalSize), staffId: user.id,
+      })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return json(request, result, 200, deps.respond)
+    }
+    match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})\/commission-delivery\/([0-9a-f-]{36})\/parts\/(\d+)$/i)
+    if (match && request.method === 'PUT') {
+      const bytes = new Uint8Array(await request.arrayBuffer())
+      const result = await uploadCommissionDeliveryPart(env, {
+        ticketId: match[1], uploadId: match[2], partNumber: Number(match[3]), bytes,
+      })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return json(request, result, 200, deps.respond)
+    }
+    match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})\/commission-delivery\/([0-9a-f-]{36})\/complete$/i)
+    if (match && request.method === 'POST') {
+      const result = await completeCommissionDelivery(env, { ticketId: match[1], uploadId: match[2], staffId: user.id })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return json(request, result, 200, deps.respond)
+    }
+    match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})\/commission-delivery\/([0-9a-f-]{36})\/cancel$/i)
+    if (match && request.method === 'POST') {
+      const result = await cancelCommissionDelivery(env, { ticketId: match[1], uploadId: match[2] })
       if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
       return json(request, result, 200, deps.respond)
     }

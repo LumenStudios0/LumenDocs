@@ -109,6 +109,14 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET
 
 `STRIPE_WEBHOOK_SECRET` comes from the Stripe Dashboard webhook endpoint configured for `https://lumenstudio.fyi/api/stripe/webhook`, listening for `checkout.session.completed`. Never put either key in `wrangler.toml` or committed code.
 
+Once a commission is paid, staff with `tickets.manage` can attach the finished `.jar` or `.zip` (up to 1 GiB, large enough for a full server-core bundle, not just a single plugin JAR) directly from Staff Dashboard. The file is uploaded in small chunks to Cloudflare R2 (the `COMMISSION_FILES` bucket in `wrangler.toml`) rather than D1, since D1 values cap out around 1 MB. The customer then gets a **Download** button on their ticket. Create the bucket once before deploying:
+
+```sh
+npx wrangler r2 bucket create lumen-commission-files
+```
+
+R2 does not auto-expire an abandoned multipart upload (one that was started but never completed or cancelled, e.g. a browser tab closed mid-upload); configure a lifecycle rule in the Cloudflare dashboard on `lumen-commission-files` to abort incomplete multipart uploads after a few days, or they sit there taking up storage.
+
 Personal dashboard widget choices persist per verified actor in this browser. Onboarding paths and practice scenarios are private, training-only, and never alter live records; practice progress is visit-only. Staff accounts automatically use a separate **server-local staff assistant** for detailed private playbooks, copy-ready Java/configuration/Maven examples, and permission-aware aggregate operations counts. Private questions and staff records are not forwarded to the public AI provider. This assistant is read-only; authorized forms still perform real changes. The Java licensing lifecycle example targets conventional Bukkit/Paper scheduling, not Folia.
 
 Customers can select a plugin and request a trial at `/account/trials` even when the licensing service is unavailable. Requests appear in **Tickets, updates & status**, and staff receive an in-app notification. Approval grants an actual time-limited license and therefore requires license-grant permission, a working licensing API, and an active matching product linked to a plugin. Unavailable or unlinked products remain pending until configured; existing access is preserved. Closed tickets accept owner-only satisfaction ratings; staff can escalate tickets and configure unanswered-ticket reminders through the existing Discord webhook.
