@@ -59,6 +59,7 @@ const scheduleTotal = ref(0)
 const escalationReason = ref('')
 const escalationTarget = ref('')
 const followUpHours = ref(24)
+const commissionPriceDraft = ref('')
 const statusChoices: ServiceStatus[] = ['operational', 'degraded', 'outage', 'maintenance', 'unknown']
 const statusEdits = ref<Record<string, { status: string; message: string }>>({})
 let generation = 0
@@ -252,6 +253,14 @@ function retryAlert() {
   const id = selected.value.id
   void write(`/staff/tickets/${id}/alert`, 'POST', {}, () => open(id), 'Alert delivery checked. See its delivery status below.')
 }
+function setCommissionPrice() {
+  if (!selected.value) return
+  const dollars = Number(commissionPriceDraft.value)
+  if (!Number.isFinite(dollars) || dollars < 1 || dollars > 100000) { error.value = 'Enter a price between $1 and $100,000.'; return }
+  const id = selected.value.id
+  void write(`/staff/tickets/${id}/commission-price`, 'POST', { priceCents: Math.round(dollars * 100) },
+    () => { commissionPriceDraft.value = ''; return open(id) }, 'Commission priced. The customer can now pay on this ticket.')
+}
 async function insertTemplate() {
   const template = staffReplyTemplates[Number(templateIndex.value)]
   if (templateIndex.value === '' || !template) return
@@ -341,6 +350,7 @@ onUnmounted(() => { generation++; stopLease(); clearInterval(leaseTimer); window
         <form v-if="can('tickets.manage')" @submit.prevent="saveFollowUp"><label>Follow-up reminder (hours)<input v-model.number="followUpHours" type="number" min="1" max="168" step="1" required></label><p class="website-note">Uses the existing Discord webhook reminder; default 24 hours.</p><button type="submit" :disabled="saving">Save reminder interval</button></form>
         <p class="website-note" role="status">Discord alert: {{ !selected.alertConfigured ? 'Webhook is not configured. Set DISCORD_BUG_REPORT_WEBHOOK on the Worker.' : selected.alert?.state || 'No alert recorded' }}<span v-if="selected.alert?.lastError"> · {{ selected.alert.lastError }}</span></p><button v-if="can('tickets.alerts') && selected.alertConfigured && selected.alert && ['pending', 'failed'].includes(selected.alert.state)" type="button" :disabled="saving" @click="retryAlert">Retry Discord alert</button>
         <article class="ticket-message"><p class="website-meta">{{ selected.customerName }} · Original request</p><RichContent :text="selected.body" /><p v-if="selected.serverSoftware" class="website-note">{{ selected.serverSoftware }} · Minecraft {{ selected.minecraftVersion }}</p></article>
+        <div v-if="selected.type === 'commission'" class="website-panel commission-price-panel"><h4>Commission payment</h4><p v-if="selected.commission?.status === 'paid'" class="website-note">Paid · ${{ ((selected.commission.priceCents ?? 0) / 100).toFixed(2) }}<span v-if="selected.commission.paidAt"> · {{ communityDate(selected.commission.paidAt) }}</span></p><p v-else-if="selected.commission?.status === 'awaiting_payment'" class="website-note">Awaiting payment · ${{ ((selected.commission.priceCents ?? 0) / 100).toFixed(2) }}</p><p v-else class="website-note">Not priced yet.</p><form v-if="can('tickets.manage') && selected.commission?.status !== 'paid'" @submit.prevent="setCommissionPrice"><label>{{ selected.commission?.status === 'awaiting_payment' ? 'Change price (USD)' : 'Set price (USD)' }}<input v-model="commissionPriceDraft" type="number" min="1" max="100000" step="0.01" required placeholder="150.00"></label><button class="website-primary" type="submit" :disabled="saving">{{ selected.commission?.status === 'awaiting_payment' ? 'Update price' : 'Send price to customer' }}</button></form></div>
         <div class="ticket-thread"><article v-for="item in replies" :key="item.id" class="ticket-message" :class="{ 'ticket-message-staff': item.staff }"><p class="website-meta"><span class="ticket-author"><MemberIdentity :name="item.authorName" :profile="item.profile" /><span v-if="item.staff" class="ticket-support-badge">Support</span><span v-else class="website-badge">Customer</span></span><time :datetime="item.createdAt">{{ communityDate(item.createdAt) }}</time></p><RichContent :text="item.body" /></article></div>
         <form v-if="can('tickets.reply') && selected.status !== 'closed'" @submit.prevent="sendReply"><p v-if="editors.length" class="website-message" role="alert">Also editing: {{ editors.map(editor => editor.name).join(', ') }}. Coordinate before replying; simultaneous replies may be blocked. Your draft will be preserved.</p><p v-if="presenceError" role="alert" class="website-message">Editor presence unavailable: {{ presenceError }}. Your draft is preserved.</p><p v-else-if="!leaseReady" role="status">Checking editor presence…</p><button type="button" @click="updateLease">Refresh editor presence</button><label>Preset reply template<select v-model="templateIndex"><option value="">Choose a reply template</option><option v-for="(preset, index) in staffReplyTemplates" :key="preset.title" :value="String(index)">{{ preset.title }}</option></select></label><button type="button" :disabled="saving || templateIndex === ''" @click="insertTemplate">Insert template into draft</button><label>Reply (review before sending)<RichEditor v-model="reply" required :rows="8" /></label><p class="website-note">Replace bracketed placeholders and verify advice for the customer's exact plugin/version. Templates are never sent automatically.</p><button class="website-primary" type="submit" :disabled="saving || !leaseReady || !reply.trim()">Send staff reply</button></form>
         <p v-else class="website-note">{{ selected.status === 'closed' ? 'Reopen this ticket before replying.' : 'Your role has read-only access to replies.' }}</p>

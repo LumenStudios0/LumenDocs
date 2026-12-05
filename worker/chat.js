@@ -11,6 +11,7 @@ import { backfillMemberPoints } from './lumen-points.js'
 import { reconcileShopCoupons } from './points-shop.js'
 import { saveLicensePointsChoice } from './license-points.js'
 import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js'
+import { handleStripeWebhook } from './commission-payments.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -1132,6 +1133,11 @@ export default {
     if (path === '/auth/callback') {
       if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 })
       return completeDiscordLogin(request, env)
+    }
+    if (path === '/stripe/webhook') {
+      // Called by Stripe directly, not a signed-in browser - no Discord session, no CORS handling.
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 })
+      return handleStripeWebhook(request, env)
     }
 
     const origin = request.headers.get('Origin') ?? requestUrl.origin

@@ -5,6 +5,7 @@ import { runCouponChecks } from './coupon-rewards.js'
 import { activityCustomerName, estimatedWait, staffEditorEligibilitySql, ticketWaitEstimates } from './staff-operations.js'
 import { messageProfiles } from './profiles.js'
 import { ticketClosureStatements } from './staff-progression.js'
+import { createCommissionCheckout, setCommissionPrice } from './commission-payments.js'
 
 const STATUS_VALUES = new Set(['operational', 'degraded', 'outage', 'maintenance'])
 const SERVICES = [
@@ -56,6 +57,11 @@ function ticketView(row, staff = false, estimates = {}) {
       ...(row.escalation_target_id ? { targetId: row.escalation_target_id } : {}),
     } : null,
     followUpHours: row.follow_up_hours ?? 24,
+    ...(row.type === 'commission' ? { commission: {
+      priceCents: row.commission_price_cents ?? null,
+      status: row.commission_payment_status || 'none',
+      paidAt: row.commission_paid_at ?? null,
+    } } : {}),
     ...(staff ? { customerDiscordId: row.owner_id } : {}),
   }
 }
@@ -1154,6 +1160,13 @@ export async function handleCommunity(request, env, origin, path, deps) {
       if (request.method === 'PUT' && !match[2]) return editCustomerTicket(request, env, user, deps, match[1])
       if (request.method === 'POST' && match[2]) return addReply(request, env, user, deps, match[1], hasPermission(access, 'tickets.view') && hasPermission(access, 'tickets.reply'))
     }
+    match = suffix.match(/^\/tickets\/([0-9a-f-]{36})\/commission-pay$/i)
+    if (match && request.method === 'POST') {
+      const siteOrigin = (env.ALLOWED_ORIGIN || 'https://lumenstudio.fyi').replace(/\/$/, '')
+      const result = await createCommissionCheckout(env, { ticketId: match[1], ownerId: user.id, origin: siteOrigin })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return json(request, { url: result.url }, 200, deps.respond)
+    }
     if (suffix === '/preferences' && ['GET', 'PUT'].includes(request.method)) return preferences(request, env, user, deps)
     if (suffix === '/notifications' && request.method === 'GET') return notifications(request, env, url, user, deps, false)
     if (suffix === '/notifications/read-all' && request.method === 'POST') return markAllRead(request, env, user, deps)
@@ -1182,6 +1195,15 @@ export async function handleCommunity(request, env, origin, path, deps) {
     }
     match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})$/i)
     if (match && request.method === 'PUT') return updateStaffTicket(request, env, deps, match[1], user)
+    match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})\/commission-price$/i)
+    if (match && request.method === 'POST') {
+      const parsed = await bodyJson(request)
+      if (parsed.error) return json(request, { error: parsed.error }, parsed.status, deps.respond)
+      const priceCents = Number(parsed.value?.priceCents)
+      const result = await setCommissionPrice(env, { ticketId: match[1], priceCents, staffId: user.id })
+      if (result.error) return json(request, { error: result.error }, result.status, deps.respond)
+      return json(request, result, 200, deps.respond)
+    }
     if (suffix === '/staff/issues' && request.method === 'GET') return staffIssues(request, env, url, deps)
     if (suffix === '/staff/issues' && request.method === 'POST') return saveIssue(request, env, deps)
     match = suffix.match(/^\/staff\/issues\/([0-9a-f-]{36})$/i)

@@ -100,6 +100,15 @@ Guide access requires Support team rank or higher and `staff.docs`. Dashboard to
 
 The staff center includes separate team availability, persistent tasks, hierarchical private warnings, a commission pipeline, and guide feedback. Visible staff pages keep presence fresh; "Last online" is the last heartbeat and "Last did" is a safe label for a supported successful action. Availability is self-reported, not a response guarantee. Reply-editor leases prevent conflicting staff replies, with drafts retained on conflicts. Each ticket type has its own estimated initial response wait based on the last 30 days of actual first staff replies; fewer than three samples shows insufficient data rather than an invented estimate.
 
+Commission tickets can be paid for through the site. Once a commission ticket exists (through the estimator or support form), staff with `tickets.manage` set a price on that ticket from Staff Dashboard; the customer then sees a **Pay now** button on their ticket and pays through a Stripe Checkout Session in Lumen Studios' own Stripe account (not Stripe Connect — there is only one seller). Stripe confirms payment to the Worker over `https://lumenstudio.fyi/api/stripe/webhook`, which marks the ticket paid and posts a confirmation reply; redelivered webhook events are ignored by event ID so a payment is never applied twice. Configure both secrets before relying on this, then deploy so the D1 migration applies:
+
+```sh
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+```
+
+`STRIPE_WEBHOOK_SECRET` comes from the Stripe Dashboard webhook endpoint configured for `https://lumenstudio.fyi/api/stripe/webhook`, listening for `checkout.session.completed`. Never put either key in `wrangler.toml` or committed code.
+
 Personal dashboard widget choices persist per verified actor in this browser. Onboarding paths and practice scenarios are private, training-only, and never alter live records; practice progress is visit-only. Staff accounts automatically use a separate **server-local staff assistant** for detailed private playbooks, copy-ready Java/configuration/Maven examples, and permission-aware aggregate operations counts. Private questions and staff records are not forwarded to the public AI provider. This assistant is read-only; authorized forms still perform real changes. The Java licensing lifecycle example targets conventional Bukkit/Paper scheduling, not Folia.
 
 Customers can select a plugin and request a trial at `/account/trials` even when the licensing service is unavailable. Requests appear in **Tickets, updates & status**, and staff receive an in-app notification. Approval grants an actual time-limited license and therefore requires license-grant permission, a working licensing API, and an active matching product linked to a plugin. Unavailable or unlinked products remain pending until configured; existing access is preserved. Closed tickets accept owner-only satisfaction ratings; staff can escalate tickets and configure unanswered-ticket reminders through the existing Discord webhook.

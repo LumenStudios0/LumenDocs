@@ -24,6 +24,7 @@ export interface Ticket {
   escalation?: { reason: string; by: string; createdAt: string; targetId?: string } | null
   followUpHours?: number
   estimatedWait?: { minutes: number | null; label: string; basis: string } | null
+  commission?: { priceCents: number | null; status: 'none' | 'awaiting_payment' | 'paid'; paidAt: string | null } | null
 }
 export interface StaffMember { id: string; name: string }
 export interface MemberIdentity { id: string; displayName: string; accent: string; avatarUrl: string; tier: { id: string; name: string } | null; badges?: { id: string; name: string }[]; badgeIconOnly?: boolean }
