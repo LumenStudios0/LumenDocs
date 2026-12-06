@@ -12,6 +12,7 @@ const roleAllows = (role, permission) => cappedRoles.has(role.id)
   : !['roles.assign', 'settings.roles'].includes(permission) || role.rank >= 6
 
 export function adminPermission(path, method) {
+  if (path.startsWith('/admin/bot')) return method === 'GET' ? 'bot.view' : 'bot.manage'
   if (path === '/admin/users' && method === 'GET') return 'customers.view'
   if (/^\/admin\/users\/\d{5,22}$/.test(path)) return method === 'GET' ? 'customers.view' : method === 'DELETE' ? 'customers.delete' : null
   const control = path.match(/^\/admin\/users\/\d{5,22}\/(ban|unban|hold|release|verification-request|verify)$/)

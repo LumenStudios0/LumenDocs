@@ -11,6 +11,7 @@ const staffSidebar = [
     { text: 'Practice', link: '/staff/?view=practice' },
     { text: 'Guide feedback', link: '/staff/?view=feedback' },
     { text: 'Staff Dashboard', link: '/admin/' },
+    { text: 'Discord bot dashboard', link: '/admin/bot' },
     { text: 'Ticket queue & updates', link: '/admin/#tickets' },
     { text: 'Staff leaderboard', link: '/admin/leaderboard' },
     { text: 'Grant coupons', link: '/admin/coupons' },

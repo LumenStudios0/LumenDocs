@@ -47,6 +47,8 @@ export const PERMISSIONS = [
   ['settings.roles', 'Edit permissions of lower roles you can manage', 'Settings'],
   ['settings.site', 'Change support intake and forum posting settings', 'Settings'],
   ['settings.audit', 'Read website access and settings audit history', 'Settings'],
+  ['bot.view', 'View the LumenCentral Discord bot dashboard', 'Discord Bot'],
+  ['bot.manage', 'Edit bot config, post panels and manage giveaways/tickets/applications', 'Discord Bot'],
 ].map(([id, name, group]) => ({ id, name, group }))
 
 export const MEMBER_PERMISSIONS = ['support.create', 'trials.request', 'forum.post']
@@ -66,10 +68,10 @@ const previousSupport = [
 ]
 const junior = [...MEMBER_PERMISSIONS, 'staff.docs', 'dashboard.view', 'tickets.view', 'tickets.reply', 'tickets.escalate']
 const support = [...previousSupport.filter(id => !['customers.verify', 'licenses.grant', 'licenses.status', 'licenses.ips', 'roles.assign'].includes(id)),
-  'customers.hold', 'tickets.escalate', 'coupons.grant', 'points.manage']
+  'customers.hold', 'tickets.escalate', 'coupons.grant', 'points.manage', 'bot.view']
 const senior = [...support, 'customers.verify', 'licenses.grant', 'licenses.revoke', 'licenses.delete']
 const developer = [...previousSupport.filter(id => id !== 'roles.assign'), 'customers.hold', 'licenses.revoke', 'licenses.delete', 'tickets.escalate', 'coupons.grant', 'plugins.register', 'plugins.manage', 'products.create', 'products.manage',
-  'products.link', 'products.unlink', 'issues.manage', 'notifications.manage', 'forum.announce', 'status.manage', 'points.manage']
+  'products.link', 'products.unlink', 'issues.manage', 'notifications.manage', 'forum.announce', 'status.manage', 'points.manage', 'bot.view', 'bot.manage']
 export const ROLES = [
   { id: 'guest', name: 'Guest', rank: 0, permissions: MEMBER_PERMISSIONS },
   { id: 'client', name: 'Client', rank: 1, permissions: MEMBER_PERMISSIONS },

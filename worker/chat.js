@@ -13,6 +13,7 @@ import { saveLicensePointsChoice } from './license-points.js'
 import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js'
 import { handleStripeWebhook } from './commission-payments.js'
 import { handleStore } from './store.js'
+import { botAdminApi } from './bot-dashboard.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -906,6 +907,7 @@ async function adminApi(request, env, origin, path) {
     return respond({ error: `Too many admin ${isRead ? 'requests' : 'changes'}. Please wait a minute and try again.` }, 429, origin)
   }
   if (path.startsWith('/admin/website/')) return websiteAdminApi(request, env, path, user, access, respond, origin)
+  if (path.startsWith('/admin/bot')) return botAdminApi(request, env, path, user, access, respond, origin)
   if (!env.LICENSE_API_URL || !env.LICENSE_ADMIN_API_TOKEN) {
     return licenseServiceUnavailable(origin)
   }
