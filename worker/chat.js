@@ -12,6 +12,7 @@ import { reconcileShopCoupons } from './points-shop.js'
 import { saveLicensePointsChoice } from './license-points.js'
 import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js'
 import { handleStripeWebhook } from './commission-payments.js'
+import { handleStore } from './store.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -1123,6 +1124,14 @@ async function adminApi(request, env, origin, path) {
 export default {
   async fetch(request, env) {
     const requestUrl = new URL(request.url)
+
+    // store.lumenstudio.fyi is a separate, public mini-site (no Discord sign-in, no CORS - its one
+    // API call is same-origin) routed entirely by hostname, ahead of every /api and /auth path rule
+    // below that assumes it's being reached through the lumenstudio.fyi zone.
+    if (requestUrl.hostname === 'store.lumenstudio.fyi') {
+      return handleStore(request, env, requestUrl)
+    }
+
     const path = requestUrl.pathname.startsWith('/api/')
       ? requestUrl.pathname.slice('/api'.length)
       : requestUrl.pathname

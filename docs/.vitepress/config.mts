@@ -72,6 +72,7 @@ export default defineConfig({
     nav: [
       { text: 'Documentation', link: '/docs/' },
       { text: 'Plugins', link: '/plugins/' },
+      { text: 'Store', link: 'https://store.lumenstudio.fyi' },
       { text: 'Portfolio', link: '/portfolio' },
       { text: 'Commissions', link: '/commissions' },
       { text: 'Customer portal', link: '/account/' },

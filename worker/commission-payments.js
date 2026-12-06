@@ -1,4 +1,5 @@
 import { buildCheckoutSessionParams, isValidCommissionPriceCents, verifyStripeWebhookSignature } from '../shared/commission-payments.mjs'
+import { handleAegisWebhookEvent } from './store.js'
 
 function config(env) {
   if (!env.STRIPE_SECRET_KEY) throw new Error('Stripe is not configured (STRIPE_SECRET_KEY missing)')
@@ -86,8 +87,10 @@ export async function createCommissionCheckout(env, { ticketId, ownerId, origin 
   return { url: session.url }
 }
 
-// Stripe calls this for every event on the endpoint. Only checkout.session.completed with a paid
-// payment_status is acted on; everything else is acknowledged (200) and ignored, which is what
+// Stripe calls this for every event on the account's one webhook endpoint - commission payments and
+// Lumen Aegis subscriptions both land here and are dispatched by event type/shape. Only
+// checkout.session.completed with a paid payment_status (commissions) or a subscription mode/object
+// (Lumen Aegis) is acted on; everything else is acknowledged (200) and ignored, which is what
 // Stripe expects so it stops retrying.
 export async function handleStripeWebhook(request, env) {
   if (!env.STRIPE_WEBHOOK_SECRET) return new Response('Stripe webhook is not configured', { status: 503 })
@@ -129,6 +132,16 @@ export async function handleStripeWebhook(request, env) {
         ).bind(crypto.randomUUID(), ticketId, 'Payment received - thank you! We will start work on this commission soon.', now, ticketId),
       ])
     }
+  }
+
+  // Lumen Aegis events are a different shape (no ticketId/metadata) and fall through all of the
+  // commission handling above untouched; this is the one place they're acted on. A failure here
+  // must not turn into a non-2xx response - that would make Stripe retry an event the commission
+  // side (or an earlier Aegis call) already recorded as received.
+  try {
+    await handleAegisWebhookEvent(env, event)
+  } catch (error) {
+    console.error('Lumen Aegis webhook handling failed:', error instanceof Error ? error.message : 'Unknown error')
   }
 
   return new Response('ok', { status: 200 })

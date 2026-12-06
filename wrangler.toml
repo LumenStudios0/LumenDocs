@@ -4,7 +4,12 @@ compatibility_date = "2026-11-08"
 workers_dev = true
 routes = [
   { pattern = "lumenstudio.fyi/api/*", zone_name = "lumenstudio.fyi" },
-  { pattern = "lumenstudio.fyi/auth/*", zone_name = "lumenstudio.fyi" }
+  { pattern = "lumenstudio.fyi/auth/*", zone_name = "lumenstudio.fyi" },
+  # The Lumen Aegis store: a separate public mini-site, routed by hostname inside the Worker (see
+  # chat.js) rather than by path, so it needs every path on this subdomain, not just /api or /auth.
+  # Requires a proxied (orange-cloud) DNS record for store.lumenstudio.fyi in the Cloudflare
+  # dashboard before this route can match - adding it here alone does not create the subdomain.
+  { pattern = "store.lumenstudio.fyi/*", zone_name = "lumenstudio.fyi" }
 ]
 
 [vars]
@@ -13,6 +18,9 @@ ALLOWED_ORIGINS = "https://www.lumenstudio.fyi,https://lumenstudios0.github.io"
 DISCORD_CALLBACK_URL = "https://lumen-docs-assistant.lumennetwork0.workers.dev/auth/callback"
 ADMIN_DISCORD_IDS = ""
 BUILDBYBIT_RESOURCE_IDS = "132519,116897"
+# The Stripe Price ID for the Lumen Aegis monthly subscription (not a secret - a Price ID has no
+# access control on its own). Currently prod_VkMaYUg4rY8AdS / "Lumen Aegis" in the live Stripe account.
+LUMEN_AEGIS_PRICE_ID = "price_1UirqrEwap2ObhdAKSWonDKd"
 
 [[ratelimits]]
 name = "ASSISTANT_LIMITER"
