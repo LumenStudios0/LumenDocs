@@ -23,6 +23,12 @@ BUILDBYBIT_RESOURCE_IDS = "132519,116897"
 # $4.99/mo price (price_1UirqrEwap2ObhdAKSWonDKd is the older $7.99/mo price on the same product,
 # kept active in Stripe in case any existing subscriber is still on it).
 LUMEN_AEGIS_PRICE_ID = "price_1Ujl07Ewap2ObhdAQmRYW4Wx"
+# Maps each store plugin's internal slug (see PRODUCTS in worker/store.js) to its productId in the
+# licensing backend, so a direct Stripe purchase grants a license the same way a BuiltByBit purchase
+# does. These are left blank - fill each one in from the licensing admin dashboard. Until a slug has
+# a productId here, a purchase of that plugin is still recorded (see the store_purchases D1 table)
+# but no license is granted automatically; grant it manually and update this once you have the ID.
+STORE_LICENSE_PRODUCT_IDS = '{"gladiator":"","lumen-duels-premium":"","lumen-duels":"","lumen-shards":"","lumen-economy":"","lumen-auction":"","lumen-orders":"","lumen-essentials":"","lumen-spawners":""}'
 
 [[ratelimits]]
 name = "ASSISTANT_LIMITER"

@@ -1,5 +1,5 @@
 import { buildCheckoutSessionParams, isValidCommissionPriceCents, verifyStripeWebhookSignature } from '../shared/commission-payments.mjs'
-import { handleAegisWebhookEvent } from './store.js'
+import { handleAegisWebhookEvent, handleStorePurchaseWebhookEvent } from './store.js'
 
 function config(env) {
   if (!env.STRIPE_SECRET_KEY) throw new Error('Stripe is not configured (STRIPE_SECRET_KEY missing)')
@@ -142,6 +142,15 @@ export async function handleStripeWebhook(request, env) {
     await handleAegisWebhookEvent(env, event)
   } catch (error) {
     console.error('Lumen Aegis webhook handling failed:', error instanceof Error ? error.message : 'Unknown error')
+  }
+
+  // Store plugin purchases (one-time Payment Links) are a third, separate shape - a payment-mode
+  // Checkout Session whose line item price matches one of store.js's PRODUCTS. Same non-2xx rule
+  // as Aegis above: a failure here is logged, never turned into a retry-triggering response.
+  try {
+    await handleStorePurchaseWebhookEvent(env, event)
+  } catch (error) {
+    console.error('Store purchase webhook handling failed:', error instanceof Error ? error.message : 'Unknown error')
   }
 
   return new Response('ok', { status: 200 })
