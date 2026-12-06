@@ -82,10 +82,20 @@ const trendDays = ref(14)
 const health = ref<any>(null)
 const healthHours = ref(24)
 const heatWorlds = computed(() => [...new Set(heat.value.map(bin => bin.world))])
+// view state for the 2D map: zoom level and pan offset (in chunk units), plus hover/drag tracking
+const heatZoom = ref(1)
+const heatPanX = ref(0)
+const heatPanZ = ref(0)
+const heatHover = ref<any>(null)
+const heatHoverPos = ref({ x: 0, y: 0 })
+let heatDrag: { x: number; y: number; panX: number; panZ: number } | null = null
+// last paint's world->screen transform, so pointer events can hit-test without redrawing
+let heatXform: { minX: number; minZ: number; scale: number; bins: any[] } | null = null
 async function loadHeat() {
   try {
     heat.value = (await api<any>(`${props.base}/heatmap?days=${heatDays.value}`)).bins
     if (!heatWorlds.value.includes(heatWorld.value)) heatWorld.value = heatWorlds.value[0] || ''
+    heatZoom.value = 1; heatPanX.value = 0; heatPanZ.value = 0; heatHover.value = null
     await nextTick(); drawHeat()
   } catch (reason) { fail(reason) }
 }
@@ -98,19 +108,66 @@ function drawHeat() {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   ctx.clearRect(0, 0, width, height)
   const bins = heat.value.filter(bin => bin.world === heatWorld.value)
-  if (!bins.length) return
+  if (!bins.length) { heatXform = null; return }
   const xs = bins.map(bin => bin.cx), zs = bins.map(bin => bin.cz)
-  const minX = Math.min(...xs) - 1, maxX = Math.max(...xs) + 2, minZ = Math.min(...zs) - 1, maxZ = Math.max(...zs) + 2
-  const scale = Math.min(width / (maxX - minX), height / (maxZ - minZ))
+  const fitMinX = Math.min(...xs) - 1, fitMaxX = Math.max(...xs) + 2, fitMinZ = Math.min(...zs) - 1, fitMaxZ = Math.max(...zs) + 2
+  const fitScale = Math.min(width / (fitMaxX - fitMinX), height / (fitMaxZ - fitMinZ))
+  const scale = fitScale * heatZoom.value
+  // center the current pan offset in the middle of the canvas, in chunk units
+  const centerX = (fitMinX + fitMaxX) / 2 + heatPanX.value, centerZ = (fitMinZ + fitMaxZ) / 2 + heatPanZ.value
+  const minX = centerX - width / 2 / scale, minZ = centerZ - height / 2 / scale
   const max = Math.max(...bins.map(bin => bin.pts))
+  heatXform = { minX, minZ, scale, bins }
   ctx.strokeStyle = 'rgba(148,163,184,0.15)'
-  for (let x = Math.ceil(minX); x <= maxX; x++) { ctx.beginPath(); ctx.moveTo((x - minX) * scale, 0); ctx.lineTo((x - minX) * scale, height); ctx.stroke() }
+  const gxStart = Math.floor(minX), gxEnd = Math.ceil(minX + width / scale)
+  for (let x = gxStart; x <= gxEnd; x++) { ctx.beginPath(); ctx.moveTo((x - minX) * scale, 0); ctx.lineTo((x - minX) * scale, height); ctx.stroke() }
   for (const bin of bins) {
+    const sx = (bin.cx - minX) * scale, sz = (bin.cz - minZ) * scale
+    if (sx < -scale || sz < -scale || sx > width + scale || sz > height + scale) continue
     const t = Math.sqrt(bin.pts / max)
     ctx.fillStyle = `rgba(${Math.round(250 - 40 * (1 - t))}, ${Math.round(204 - 150 * t)}, ${Math.round(21 + 20 * t)}, ${0.25 + 0.7 * t})`
-    ctx.fillRect((bin.cx - minX) * scale, (bin.cz - minZ) * scale, Math.max(2, scale - 1), Math.max(2, scale - 1))
+    const size = Math.max(2, scale - Math.max(1, scale * 0.05))
+    if (scale > 8) {
+      ctx.beginPath(); ctx.roundRect(sx, sz, size, size, Math.min(4, scale * 0.15)); ctx.fill()
+      if (bin === heatHover.value) { ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2; ctx.stroke(); ctx.strokeStyle = 'rgba(148,163,184,0.15)' }
+    } else {
+      ctx.fillRect(sx, sz, size, size)
+    }
   }
 }
+function heatBinAt(clientX: number, clientY: number) {
+  if (!heatXform) return null
+  const canvas = heatCanvas.value
+  if (!canvas) return null
+  const rect = canvas.getBoundingClientRect()
+  const px = clientX - rect.left, py = clientY - rect.top
+  const cx = Math.floor(heatXform.minX + px / heatXform.scale), cz = Math.floor(heatXform.minZ + py / heatXform.scale)
+  return heatXform.bins.find(bin => bin.cx === cx && bin.cz === cz) || null
+}
+function onHeatWheel(event: WheelEvent) {
+  event.preventDefault()
+  const factor = Math.exp(-event.deltaY * 0.0015)
+  heatZoom.value = Math.min(40, Math.max(1, heatZoom.value * factor))
+  drawHeat()
+}
+function onHeatPointerDown(event: PointerEvent) {
+  (event.target as HTMLElement).setPointerCapture(event.pointerId)
+  heatDrag = { x: event.clientX, y: event.clientY, panX: heatPanX.value, panZ: heatPanZ.value }
+}
+function onHeatPointerMove(event: PointerEvent) {
+  if (heatDrag && heatXform) {
+    heatPanX.value = heatDrag.panX - (event.clientX - heatDrag.x) / heatXform.scale
+    heatPanZ.value = heatDrag.panZ - (event.clientY - heatDrag.y) / heatXform.scale
+    drawHeat()
+    return
+  }
+  const bin = heatBinAt(event.clientX, event.clientY)
+  if (bin !== heatHover.value) { heatHover.value = bin; drawHeat() }
+  if (bin) { const rect = heatCanvas.value!.getBoundingClientRect(); heatHoverPos.value = { x: event.clientX - rect.left, y: event.clientY - rect.top } }
+}
+function onHeatPointerUp() { heatDrag = null }
+function onHeatPointerLeave() { heatDrag = null; if (heatHover.value) { heatHover.value = null; drawHeat() } }
+function resetHeatView() { heatZoom.value = 1; heatPanX.value = 0; heatPanZ.value = 0; drawHeat() }
 async function loadTrends() {
   try { trends.value = await api<any>(`${props.base}/trends?days=${trendDays.value}`) } catch (reason) { fail(reason) }
 }
@@ -289,11 +346,21 @@ onBeforeUnmount(() => { window.clearInterval(ticker); window.clearInterval(repor
         <h2><PdIcon name="heat" :size="20" /> Alert heatmap</h2>
         <div class="ps-inline">
           <select v-model.number="heatDays" @change="loadHeat"><option :value="1">24 hours</option><option :value="7">7 days</option><option :value="30">30 days</option></select>
-          <select v-if="heatWorlds.length > 1" v-model="heatWorld"><option v-for="name in heatWorlds" :key="name">{{ name }}</option></select>
+          <select v-if="heatWorlds.length > 1" v-model="heatWorld" @change="drawHeat"><option v-for="name in heatWorlds" :key="name">{{ name }}</option></select>
+          <button v-if="heatZoom > 1" @click="resetHeatView">Reset zoom ({{ heatZoom.toFixed(1) }}×)</button>
         </div>
-        <canvas ref="heatCanvas" class="ps-canvas" />
+        <div class="ps-map-wrap">
+          <canvas ref="heatCanvas" class="ps-canvas ps-canvas-zoomable" @wheel="onHeatWheel" @pointerdown="onHeatPointerDown" @pointermove="onHeatPointerMove" @pointerup="onHeatPointerUp" @pointercancel="onHeatPointerUp" @pointerleave="onHeatPointerLeave" />
+          <div v-if="heatHover" class="ps-map-tip" :style="{ left: heatHoverPos.x + 'px', top: heatHoverPos.y + 'px' }">
+            <b>{{ heatWorld }}</b> chunk {{ heatHover.cx }}, {{ heatHover.cz }} <small>(~{{ heatHover.cx * 16 }}, {{ heatHover.cz * 16 }})</small>
+            <div>{{ heatHover.pts }} pts · {{ heatHover.n }} alert{{ heatHover.n === 1 ? '' : 's' }}</div>
+            <div v-if="heatHover.topCheck">Mostly {{ heatHover.topCheck }}</div>
+            <div v-if="heatHover.lastPlayer" class="ps-muted">Last: {{ heatHover.lastPlayer }} · {{ ago(heatHover.lastAt) }}</div>
+          </div>
+          <div class="ps-map-legend"><span>Cold</span><span class="ps-map-gradient" /><span>Hot</span></div>
+        </div>
         <p v-if="!heat.length" class="ps-muted">No alerts with a position in this period.</p>
-        <p class="ps-muted">Each square is one 16×16 chunk, brighter = more alert points. Use it to spot hotspots such as x-ray tunnels or PvP arenas.</p>
+        <p class="ps-muted">Each square is one 16×16 chunk, brighter = more alert points. Scroll to zoom in on a hotspot, drag to pan, and hover a square for details — useful for spotting x-ray tunnels or PvP arenas.</p>
       </div>
       <div class="ps-card">
         <h2><PdIcon name="trend" :size="20" /> Trends</h2>
@@ -430,6 +497,12 @@ onBeforeUnmount(() => { window.clearInterval(ticker); window.clearInterval(repor
 .ps-actions input[type=number] { width: 90px; }
 .ps-item { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--vp-c-divider); font-size: 13px; }
 .ps-canvas { width: 100%; height: 380px; border-radius: 10px; background: var(--vp-c-bg); margin: 10px 0; display: block; }
+.ps-map-wrap { position: relative; }
+.ps-canvas-zoomable { cursor: grab; touch-action: none; }
+.ps-canvas-zoomable:active { cursor: grabbing; }
+.ps-map-tip { position: absolute; transform: translate(-50%, -115%); pointer-events: none; background: var(--vp-c-bg-elv); border: 1px solid var(--vp-c-divider); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.25); z-index: 2; }
+.ps-map-legend { position: absolute; right: 10px; bottom: 18px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--vp-c-text-2); background: color-mix(in srgb, var(--vp-c-bg) 75%, transparent); padding: 4px 8px; border-radius: 20px; }
+.ps-map-gradient { width: 60px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgba(210,54,21,.3), rgba(250,204,21,1)); }
 .ps-chart { width: 100%; height: auto; margin: 10px 0; }
 .ps-bar { fill: var(--vp-c-brand-1); } .ps-line { stroke: var(--vp-c-brand-1); } .ps-ref { stroke: var(--vp-c-divider); stroke-dasharray: 4 4; }
 .ps-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }

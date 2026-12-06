@@ -296,15 +296,22 @@ export async function serverExtraRoutes({ request, env, auth, row, parts, send }
   if (action === 'heatmap') {
     const denied = need('analytics.view'); if (denied) return denied
     const days = Math.trunc(num(url.searchParams.get('days'), 1, 30, 7))
-    const rows = (await db.prepare('SELECT world, x, z, points FROM pd_alerts WHERE server_id = ? AND x IS NOT NULL AND created_at > ? ORDER BY created_at DESC LIMIT 4000').bind(row.id, now - days * DAY).all()).results || []
+    const rows = (await db.prepare('SELECT world, x, z, points, check_id, player_name, created_at FROM pd_alerts WHERE server_id = ? AND x IS NOT NULL AND created_at > ? ORDER BY created_at DESC LIMIT 6000').bind(row.id, now - days * DAY).all()).results || []
     const bins = new Map()
     for (const item of rows) {
       const cx = Math.floor(item.x / 16), cz = Math.floor(item.z / 16), key = `${item.world}|${cx}|${cz}`
-      const bin = bins.get(key) || { world: item.world, cx, cz, n: 0, pts: 0 }
+      const bin = bins.get(key) || { world: item.world, cx, cz, n: 0, pts: 0, checks: new Map(), lastAt: 0, lastPlayer: null }
       bin.n += 1; bin.pts += item.points
+      bin.checks.set(item.check_id, (bin.checks.get(item.check_id) || 0) + 1)
+      if (item.created_at > bin.lastAt) { bin.lastAt = item.created_at; bin.lastPlayer = item.player_name }
       bins.set(key, bin)
     }
-    return send({ days, bins: [...bins.values()].sort((a, b) => b.pts - a.pts).slice(0, 1200).map(bin => ({ ...bin, pts: Math.round(bin.pts * 10) / 10 })) })
+    const out = [...bins.values()].sort((a, b) => b.pts - a.pts).slice(0, 1600).map(bin => {
+      let topCheck = null, topCount = 0
+      for (const [check, count] of bin.checks) { if (count > topCount) { topCheck = check; topCount = count } }
+      return { world: bin.world, cx: bin.cx, cz: bin.cz, n: bin.n, pts: Math.round(bin.pts * 10) / 10, topCheck, lastAt: bin.lastAt, lastPlayer: bin.lastPlayer }
+    })
+    return send({ days, bins: out })
   }
 
   if (action === 'trends') {
