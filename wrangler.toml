@@ -19,8 +19,10 @@ DISCORD_CALLBACK_URL = "https://lumen-docs-assistant.lumennetwork0.workers.dev/a
 ADMIN_DISCORD_IDS = ""
 BUILDBYBIT_RESOURCE_IDS = "132519,116897"
 # The Stripe Price ID for the Lumen Aegis monthly subscription (not a secret - a Price ID has no
-# access control on its own). Currently prod_VkMaYUg4rY8AdS / "Lumen Aegis" in the live Stripe account.
-LUMEN_AEGIS_PRICE_ID = "price_1UirqrEwap2ObhdAKSWonDKd"
+# access control on its own). Currently prod_VkMaYUg4rY8AdS / "Lumen Aegis" in the live Stripe account,
+# $4.99/mo price (price_1UirqrEwap2ObhdAKSWonDKd is the older $7.99/mo price on the same product,
+# kept active in Stripe in case any existing subscriber is still on it).
+LUMEN_AEGIS_PRICE_ID = "price_1Ujl07Ewap2ObhdAQmRYW4Wx"
 
 [[ratelimits]]
 name = "ASSISTANT_LIMITER"

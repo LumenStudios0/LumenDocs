@@ -28,7 +28,7 @@ const PAGE_HEAD = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lumen Studios Store</title>
-<meta name="description" content="Lumen Aegis - the Lumen Studios subscription.">
+<meta name="description" content="Lumen Aegis subscription and the Lumen Studios plugin store.">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -61,10 +61,58 @@ const PAGE_HEAD = `<!doctype html>
   .card button:disabled { opacity: 0.6; cursor: default; transform: none; box-shadow: none; }
   .card .fine { margin-top: 14px; font-size: 12px; color: #8b84b5; text-align: center; }
   .error { margin-top: 14px; font-size: 13px; color: #ff9b9b; text-align: center; }
+  .section-label { width: min(1040px, 100%); margin: 64px 0 20px; text-align: center; }
+  .section-label .tag { display: inline-block; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #7bffe8; background: rgba(60,220,190,0.12); padding: 4px 10px; border-radius: 999px; margin-bottom: 12px; }
+  .section-label h2 { margin: 0 0 8px; font-size: 26px; }
+  .section-label p { color: #b7b0da; max-width: 560px; margin: 0 auto; line-height: 1.5; font-size: 14px; }
+  .products { width: min(1040px, 100%); display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
+  .product {
+    border-radius: 16px; padding: 24px 22px; display: flex; flex-direction: column;
+    background: linear-gradient(160deg, rgba(90,70,170,0.18), rgba(20,16,40,0.55));
+    border: 1px solid rgba(150,130,255,0.18);
+  }
+  .product h3 { margin: 0 0 8px; font-size: 18px; }
+  .product p { margin: 0; color: #b7b0da; font-size: 13.5px; line-height: 1.45; flex-grow: 1; }
+  .product .pricing { display: flex; align-items: baseline; gap: 8px; margin: 16px 0 14px; }
+  .product .pricing .now { font-size: 22px; font-weight: 700; }
+  .product .pricing .was { font-size: 14px; color: #726d94; text-decoration: line-through; }
+  .product a.buy {
+    display: block; text-align: center; padding: 10px 16px; border-radius: 10px; text-decoration: none;
+    background: linear-gradient(135deg,#8f7bff,#5e9dff); color: #0b0718; font-weight: 600; font-size: 14px;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .product a.buy:hover { transform: translateY(-1px); box-shadow: 0 10px 24px -10px rgba(120,100,255,0.6); }
+  .note { width: min(1040px, 100%); text-align: center; font-size: 12px; color: #726d94; margin-top: 18px; }
   footer { margin-top: 56px; font-size: 13px; color: #726d94; }
   footer a { color: #a89bf0; }
 </style>
 </head>`
+
+// Products sold as one-time Stripe Payment Links. unit_amount is in cents and is what each
+// product's BuiltByBit resource is listed at; price is the discounted store price - roughly
+// half of BuiltByBit's ~9.9% platform fee + ~2.5% card gateway fee taken off, since selling
+// direct means we don't pay BuiltByBit's cut (Stripe still takes its own ~2.9% + $0.30).
+const PRODUCTS = [
+  { name: 'Gladiator', blurb: 'Protect your server from hacked clients, exploits, dupes, and packet abuse.', price: 1499, wasPrice: 1607, url: 'https://buy.stripe.com/9B69AT4xpbm564kcNl5J601' },
+  { name: 'LumenDuels Premium', blurb: 'Ranked practice PvP with Elo, queues, and rewards - the premium addon to LumenDuels.', price: 1749, wasPrice: 1899, url: 'https://buy.stripe.com/9B68wP7JBcq92S87t15J604' },
+  { name: 'LumenDuels', blurb: 'Practice duels with arenas, matchmaking, and a clean player flow.', price: 1199, wasPrice: 1299, url: 'https://buy.stripe.com/cNidR9d3Vbm5boE14D5J603' },
+  { name: 'LumenShards', blurb: 'AFK shard rewards and a shop where players can spend their earnings.', price: 849, wasPrice: 899, url: 'https://buy.stripe.com/6oU5kD1ld61L64k5kT5J605' },
+  { name: 'LumenEconomy', blurb: 'A powerful economy system with /worth, /sell, and all basic /pay features.', price: 549, wasPrice: 599, url: 'https://buy.stripe.com/eVqcN52pheyh64kfZx5J602' },
+]
+
+function formatPrice(cents) {
+  return `$${(cents / 100).toFixed(2)}`
+}
+
+function productsGrid() {
+  return PRODUCTS.map(product => `
+    <div class="product">
+      <h3>${product.name}</h3>
+      <p>${product.blurb}</p>
+      <div class="pricing"><span class="now">${formatPrice(product.price)}</span><span class="was">${formatPrice(product.wasPrice)}</span></div>
+      <a class="buy" href="${product.url}">Buy now</a>
+    </div>`).join('')
+}
 
 function storePage() {
   return `${PAGE_HEAD}
@@ -72,23 +120,32 @@ function storePage() {
   <header class="top">
     <div class="brand">Lumen Studios</div>
     <h1>Lumen Aegis</h1>
-    <p>Always watching, always covered. Priority support and the full Gladiator dashboard - live map, 3D follow cam, incident replay and the AI assistant - for every server on your license.</p>
+    <p>Always watching, always covered. Priority support, early access, a free plugin every month, and 30% off everything you buy from us.</p>
   </header>
   <div class="card">
     <span class="tag">Monthly subscription</span>
     <h2>Lumen Aegis</h2>
-    <div class="price">$7.99 <span>/ month</span></div>
+    <div class="price">$4.99 <span>/ month</span></div>
     <ul>
-      <li>Live map and 3D follow cam on the Gladiator dashboard</li>
-      <li>Incident replay with full timeline scrubbing</li>
-      <li>AI assistant for your server's violation history</li>
       <li>Priority support on tickets and commissions</li>
+      <li>Early access to new plugins before public release</li>
+      <li>One free plugin every month, your pick</li>
+      <li>30% off every product and commission</li>
       <li>Cancel anytime from the Stripe billing portal</li>
     </ul>
     <button id="subscribe">Subscribe</button>
     <div class="error" id="error" hidden></div>
     <div class="fine">Billed by Stripe. You'll get a receipt by email.</div>
   </div>
+
+  <div class="section-label">
+    <span class="tag">Plugins</span>
+    <h2>Buy direct</h2>
+    <p>Same plugins, cheaper than BuiltByBit - we cut our listing fees there and passed half the savings straight to the price.</p>
+  </div>
+  <div class="products">${productsGrid()}</div>
+  <div class="note">One-time purchases via Stripe. Need the latest version or a license key? Grab it from your <a href="https://lumenstudio.fyi" style="color:#a89bf0;">lumenstudio.fyi</a> account after checkout.</div>
+
   <footer>&copy; Lumen Studios &middot; <a href="https://lumenstudio.fyi">lumenstudio.fyi</a></footer>
   <script>
     const button = document.getElementById('subscribe')
