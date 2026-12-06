@@ -12,6 +12,7 @@ import { reconcileShopCoupons } from './points-shop.js'
 import { saveLicensePointsChoice } from './license-points.js'
 import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js'
 import { handleStripeWebhook } from './commission-payments.js'
+import { renderCarxxPage } from './carxx-page.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -1123,6 +1124,14 @@ async function adminApi(request, env, origin, path) {
 export default {
   async fetch(request, env) {
     const requestUrl = new URL(request.url)
+    if (requestUrl.hostname === 'carxx.lumenstudio.fyi') {
+      // A standalone bio page, not part of the docs/API app - serve it for every
+      // path on this subdomain rather than only "/".
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405 })
+      }
+      return renderCarxxPage()
+    }
     const path = requestUrl.pathname.startsWith('/api/')
       ? requestUrl.pathname.slice('/api'.length)
       : requestUrl.pathname

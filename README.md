@@ -162,3 +162,9 @@ Status badges keep text labels and use light/dark palettes: operational/resolved
 Staff replies use a purple outlined card and a SUPPORT tag beside the author name in customer and staff conversations. This distinction uses the server-provided reply staff flag, not the viewer's role or the author's display name.
 
 The compatibility checker at `/getting-started/compatibility` covers identified studio plugins and upcoming/unverified projects using pinned repository manifest evidence. It distinguishes declared Java/API/dependency requirements from actual runtime testing. `/error-guides` searches known messages locally, without uploading logs. Run `npm run test:website`, `npm run test:licensing`, and `npm run test:worker` before publishing.
+
+## carxx.lumenstudio.fyi (bio page)
+
+The Worker serves a standalone, animated bio page (`worker/carxx-page.js`) for every request to the `carxx.lumenstudio.fyi` subdomain — it's unrelated to the docs site or the `/api`/`/auth` routes and needs no D1, R2 or other binding. `wrangler.toml` already routes `carxx.lumenstudio.fyi/*` to this Worker, and the existing deploy workflow will push that route automatically.
+
+The one step that has to happen outside this repo: add a DNS record for the `carxx` subdomain in the Cloudflare dashboard for the `lumenstudio.fyi` zone (Type: `CNAME`, Name: `carxx`, Target: `lumenstudio.fyi`, Proxy status: **Proxied**/orange cloud). Cloudflare Worker routes only intercept traffic that is already proxied through Cloudflare for that hostname, so without this record the subdomain won't resolve at all. No separate hosting, GitHub Pages config, or TLS certificate request is needed — Cloudflare issues the certificate for a proxied record automatically.
