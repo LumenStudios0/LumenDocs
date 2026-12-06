@@ -193,6 +193,13 @@ const PRODUCTS = [
   },
 ]
 
+// Direct Stripe Payment Link for Lumen Aegis - same $4.99/mo price as the Subscribe button's
+// dynamic Checkout Session (built in handleStore's /checkout route below), but a static URL that
+// works with JS disabled/blocked and can be shared directly (Discord, bio links, etc). Both paths
+// fire the same checkout.session.completed/subscription-mode event, so handleAegisWebhookEvent
+// below handles either one identically - no extra wiring needed.
+const AEGIS_PAYMENT_LINK_URL = 'https://buy.stripe.com/5kQ3cv3tlai1eAQ14D5J60a'
+
 function productByPriceId(priceId) {
   return PRODUCTS.find(product => product.priceId === priceId)
 }
@@ -232,7 +239,7 @@ function storePage() {
     </ul>
     <button id="subscribe">Subscribe</button>
     <div class="error" id="error" hidden></div>
-    <div class="fine">Billed by Stripe. You'll get a receipt by email.</div>
+    <div class="fine">Billed by Stripe. You'll get a receipt by email.<br>Prefer a direct link? <a href="${AEGIS_PAYMENT_LINK_URL}" style="color:#a89bf0;">Subscribe via Stripe &rarr;</a></div>
   </div>
 
   <div class="section-label">
