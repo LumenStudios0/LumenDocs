@@ -1,6 +1,7 @@
 import { MEMBER_PERMISSIONS, PERMISSIONS, ROLES } from '../shared/permissions.mjs'
 import { ensurePointsAccount } from './points-account.js'
 
+const DISCORD = 'https://discord.com/api/v10'
 export const OWNER_DISCORD_ID = '1400375985211441242'
 const LEAD_DISCORD_ID = '1012053634911064114'
 const permissionIds = new Set(PERMISSIONS.map(item => item.id))
@@ -92,6 +93,36 @@ export async function rememberMember(user, env) {
   await ensurePointsAccount(env.COMMUNITY_DB, user.id)
 }
 
+// Applies the staff-edited Discord-role -> website-role mapping (website_discord_roles)
+// to one member, so promoting/demoting someone's Discord server role takes effect on
+// the website without anyone touching the Users & roles page. Runs on every login and
+// session refresh (see chat.js's /auth/callback and /auth/me). Never overwrites a role
+// a staff member picked by hand (role_source = NULL/'manual') and never demotes someone
+// to 'guest' just because none of their current roles are mapped - it only fills in or
+// updates an 'auto' assignment, and otherwise leaves bootstrapRole()'s fallback in place.
+export async function syncMemberRoleFromDiscord(id, env) {
+  if (!env.COMMUNITY_DB || !env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) return
+  if (id === OWNER_DISCORD_ID) return
+  const mapping = (await env.COMMUNITY_DB.prepare('SELECT discord_role_id, website_role_id FROM website_discord_roles').all()).results || []
+  if (!mapping.length) return
+
+  const response = await fetch(`${DISCORD}/guilds/${env.DISCORD_GUILD_ID}/members/${id}`, {
+    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, signal: AbortSignal.timeout(10000),
+  })
+  if (!response.ok) return // not in the server, or Discord hiccuped - leave their access as-is
+  const member = await response.json()
+  const memberRoles = new Set(member.roles || [])
+  const matches = mapping.filter(row => memberRoles.has(row.discord_role_id)).map(row => roleById(row.website_role_id)).filter(Boolean)
+  if (!matches.length) return
+
+  const best = matches.reduce((top, role) => (role.rank > top.rank ? role : top))
+  await env.COMMUNITY_DB.prepare(
+    `INSERT INTO website_members(discord_id, role_id, role_source) VALUES (?, ?, 'auto')
+     ON CONFLICT(discord_id) DO UPDATE SET role_id = excluded.role_id, role_source = 'auto'
+     WHERE website_members.role_source = 'auto' OR website_members.role_id IS NULL`,
+  ).bind(id, best.id).run()
+}
+
 export async function getStaffMembers(env) {
   const members = env.COMMUNITY_DB
     ? (await env.COMMUNITY_DB.prepare('SELECT discord_id, display_name, role_id FROM website_members').all()).results || [] : []
@@ -143,10 +174,11 @@ export async function websiteAdminApi(request, env, path, user, access, respond,
   const url = new URL(request.url)
   const roleMatch = path.match(/^\/admin\/website\/roles\/([a-z_]+)$/)
   const memberMatch = path.match(/^\/admin\/website\/members\/(\d{5,22})\/role$/)
+  const discordRoleMatch = path.match(/^\/admin\/website\/discord-roles\/(\d{5,22})$/)
   const isRead = request.method === 'GET'
   const permission = path === '/admin/website/access' ? null
     : path === '/admin/website/members' || memberMatch ? 'roles.assign'
-      : roleMatch ? 'settings.roles'
+      : roleMatch || discordRoleMatch || path === '/admin/website/discord-roles' ? 'settings.roles'
         : path === '/admin/website/settings' ? (isRead ? 'settings.view' : 'settings.site')
           : path === '/admin/website/audit' ? 'settings.audit' : null
   if (!permission && path !== '/admin/website/access') return send({ error: 'Website route not found' }, 404)
@@ -177,6 +209,62 @@ export async function websiteAdminApi(request, env, path, user, access, respond,
     } : { ...row, details: JSON.parse(row.details) }), page, pageSize: 50, total: count.total })
   }
   if (isRead && path === '/admin/website/settings') return send(await siteSettings(env))
+  if (isRead && path === '/admin/website/discord-roles') {
+    if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) {
+      return send({ error: 'Set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID to manage Discord role mapping.' }, 503)
+    }
+    let discordRoles = []
+    try {
+      const guildRoles = await fetch(`${DISCORD}/guilds/${env.DISCORD_GUILD_ID}/roles`, {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, signal: AbortSignal.timeout(10000),
+      })
+      if (!guildRoles.ok) throw new Error(`Discord returned ${guildRoles.status}`)
+      const roles = await guildRoles.json()
+      discordRoles = roles.filter(r => r.name !== '@everyone').map(r => ({ id: r.id, name: r.name, color: r.color, position: r.position }))
+        .sort((a, b) => b.position - a.position)
+    } catch (error) {
+      console.error('Could not list Discord server roles:', error)
+      return send({ error: 'Could not reach Discord to list server roles. Try again shortly.' }, 503)
+    }
+    const mapping = (await db.prepare('SELECT discord_role_id, discord_role_name, website_role_id, updated_at FROM website_discord_roles').all()).results || []
+    return send({ discordRoles, mapping, roles: await rolePolicies(env) })
+  }
+  if (discordRoleMatch && (request.method === 'PUT' || request.method === 'DELETE')) {
+    const discordRoleId = discordRoleMatch[1]
+    if (request.method === 'DELETE') {
+      await db.batch([
+        db.prepare('DELETE FROM website_discord_roles WHERE discord_role_id = ?').bind(discordRoleId),
+        db.prepare(
+          `INSERT INTO website_access_audit(id, actor_id, actor_role, action, target, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(crypto.randomUUID(), user.id, access.role, 'discord_role.unmapped', discordRoleId, '{}', new Date().toISOString()),
+      ])
+      return send({ saved: true })
+    }
+    const text = await request.text()
+    if (text.length > 2000) return send({ error: 'Request is too large' }, 413)
+    let body
+    try { body = JSON.parse(text) } catch { return send({ error: 'Expected a JSON request' }, 400) }
+    const role = roleById(body?.websiteRoleId)
+    if (!role) return send({ error: 'Choose a valid website role.' }, 400)
+    if (role.id === 'owner' || (access.role !== 'owner' && role.rank >= access.rank)) {
+      return send({ error: 'You can only map Discord roles to website roles strictly below your own.' }, 403)
+    }
+    if (typeof body.discordRoleName !== 'string' || !body.discordRoleName.trim()) return send({ error: 'Missing the Discord role name.' }, 400)
+    const name = body.discordRoleName.trim().slice(0, 100)
+    const now = new Date().toISOString()
+    await db.batch([
+      db.prepare(
+        `INSERT INTO website_discord_roles(discord_role_id, discord_role_name, website_role_id, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(discord_role_id) DO UPDATE SET discord_role_name = excluded.discord_role_name,
+           website_role_id = excluded.website_role_id, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      ).bind(discordRoleId, name, role.id, user.id, now),
+      db.prepare(
+        `INSERT INTO website_access_audit(id, actor_id, actor_role, action, target, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(crypto.randomUUID(), user.id, access.role, 'discord_role.mapped', discordRoleId, JSON.stringify({ websiteRoleId: role.id, name }), now),
+    ])
+    return send({ saved: true })
+  }
   if (request.method !== 'PUT' || !(roleMatch || memberMatch || path === '/admin/website/settings')) {
     return send({ error: 'Website route or method not allowed' }, 404)
   }
@@ -201,7 +289,7 @@ export async function websiteAdminApi(request, env, path, user, access, respond,
     changeIndex = 1
     statements = [
       db.prepare('INSERT OR IGNORE INTO website_members(discord_id) VALUES (?)').bind(id),
-      db.prepare('UPDATE website_members SET role_id = ?, revision = revision + 1 WHERE discord_id = ? AND revision = ?').bind(nextRole.id, id, body.revision),
+      db.prepare("UPDATE website_members SET role_id = ?, role_source = 'manual', revision = revision + 1 WHERE discord_id = ? AND revision = ?").bind(nextRole.id, id, body.revision),
       auditStatement(db, user, access, 'member.role_changed', id, { before: target.role, after: nextRole.id }),
     ]
   } else if (roleMatch) {

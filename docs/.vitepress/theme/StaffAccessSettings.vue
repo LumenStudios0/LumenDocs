@@ -10,6 +10,8 @@ interface Member { discordId: string; username: string; displayName: string; rol
 interface SiteSettings { supportOpen: boolean; supportClosedMessage: string; forumOpen: boolean; forumClosedMessage: string }
 interface Audit { id: string; actor_id: string; actor_role: string; action: string; target: string; details: Record<string, unknown>; created_at: string }
 interface Page<T> { items: T[]; total: number; page: number; pageSize: number }
+interface DiscordRole { id: string; name: string; color: number; position: number }
+interface DiscordRoleMapping { discord_role_id: string; discord_role_name: string; website_role_id: string; updated_at: string }
 const props = defineProps<{
   request: <T>(path: string, init?: RequestInit) => Promise<T>
   mode: 'roles' | 'settings'
@@ -33,6 +35,11 @@ const settingsRevision = ref(0)
 const audit = ref<Audit[]>([])
 const auditPage = ref(1)
 const auditTotal = ref(0)
+const discordRoles = ref<DiscordRole[]>([])
+const discordMapping = ref<DiscordRoleMapping[]>([])
+const discordRolesDraft = ref<Record<string, string>>({})
+const discordRolesError = ref('')
+const discordRolesSaving = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -59,13 +66,38 @@ async function loadAudit(targetPage = 1) {
   const result = await props.request<Page<Audit>>(`/website/audit?page=${targetPage}`)
   audit.value = result.items; auditTotal.value = result.total; auditPage.value = result.page
 }
+async function loadDiscordRoles() {
+  discordRolesError.value = ''
+  try {
+    const result = await props.request<{ discordRoles: DiscordRole[]; mapping: DiscordRoleMapping[] }>('/website/discord-roles')
+    discordRoles.value = result.discordRoles
+    discordMapping.value = result.mapping
+    discordRolesDraft.value = Object.fromEntries(result.discordRoles.map(role =>
+      [role.id, result.mapping.find(m => m.discord_role_id === role.id)?.website_role_id || '']))
+  } catch (requestError) { discordRolesError.value = messageOf(requestError) }
+}
+async function saveDiscordRoleMapping(role: DiscordRole) {
+  const websiteRoleId = discordRolesDraft.value[role.id]
+  discordRolesSaving.value[role.id] = true; discordRolesError.value = ''
+  try {
+    if (!websiteRoleId) {
+      await props.request(`/website/discord-roles/${role.id}`, { method: 'DELETE' })
+    } else {
+      await props.request(`/website/discord-roles/${role.id}`, {
+        method: 'PUT', body: JSON.stringify({ websiteRoleId, discordRoleName: role.name }),
+      })
+    }
+    await loadDiscordRoles()
+  } catch (requestError) { discordRolesError.value = messageOf(requestError) }
+  finally { discordRolesSaving.value[role.id] = false }
+}
 async function load() {
   loading.value = true
   try {
     const result = await props.request<{ actor: Access; roles: Role[]; permissions: typeof permissions.value }>('/website/access')
     actor.value = result.actor; roles.value = result.roles; permissions.value = result.permissions
     selectRole()
-    if (props.mode === 'roles') await loadMembers(page.value)
+    if (props.mode === 'roles') { await loadMembers(page.value); if (can('settings.roles')) await loadDiscordRoles() }
     else {
       const config = await props.request<{ settings: SiteSettings; revision: number }>('/website/settings')
       settings.value = config.settings; settingsRevision.value = config.revision
@@ -133,6 +165,26 @@ onMounted(() => { void refresh() })
           <p v-if="selectedMember" class="website-note">{{ selectedMember.displayName || selectedMember.username || selectedMember.discordId }} currently has {{ roles.find(role => role.id === selectedMember?.role)?.name }}.</p>
           <button class="website-primary" type="submit" :disabled="busy || !targetId || !assignableRoles.length">Save user role</button>
         </form>
+        <section v-if="can('settings.roles')" class="website-panel">
+          <h3>Discord role mapping</h3>
+          <p class="website-note">Map your Discord server's own roles to a website role. Anyone with a mapped Discord role gets that website role automatically on their next sign-in or page load — no need to assign each person by hand. A role you assign above by hand always wins over this mapping; unmap here to hand control back to Discord. Only roles strictly below your own can be mapped.</p>
+          <p v-if="discordRolesError" class="website-message website-error" role="alert">{{ discordRolesError }}</p>
+          <div v-if="discordRoles.length" class="website-list">
+            <article v-for="role in discordRoles" :key="role.id">
+              <div><strong :style="role.color ? { color: '#' + role.color.toString(16).padStart(6, '0') } : {}">{{ role.name }}</strong>
+                <p v-if="discordMapping.find(m => m.discord_role_id === role.id)" class="website-meta">Last changed {{ new Date(discordMapping.find(m => m.discord_role_id === role.id)!.updated_at).toLocaleString() }}</p>
+              </div>
+              <div class="website-columns">
+                <select v-model="discordRolesDraft[role.id]" :disabled="busy || discordRolesSaving[role.id]">
+                  <option value="">Not mapped</option>
+                  <option v-for="target in assignableRoles" :key="target.id" :value="target.id">{{ target.name }}</option>
+                </select>
+                <button type="button" :disabled="busy || discordRolesSaving[role.id]" @click="saveDiscordRoleMapping(role)">{{ discordRolesSaving[role.id] ? 'Saving...' : 'Save' }}</button>
+              </div>
+            </article>
+          </div>
+          <p v-else-if="!discordRolesError" class="website-note">No Discord server roles found, or the bot isn't configured with DISCORD_BOT_TOKEN/DISCORD_GUILD_ID yet.</p>
+        </section>
         <form class="website-actions" @submit.prevent="searchMembers"><label class="access-search">Find website users<input v-model="query" type="search" placeholder="Discord ID, username or display name"></label><button type="submit" :disabled="busy">Search users</button></form>
         <p class="website-note">Users appear after their next verified website sign-in. Unassigned signed-in users are Guests; Client is an explicit role, not a proof of purchase.</p>
         <div class="website-list">

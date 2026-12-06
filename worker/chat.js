@@ -1,6 +1,6 @@
 import { handleCommunity, runCommunityChecks } from './community.js'
 import { handlePluginDashboard, cleanupPluginDashboard } from './plugin-dashboard.js'
-import { adminPermission, getAdminRole, getStaffMembers, hasPermission, higherStaffRecipients, rememberMember, resolveAccess, websiteAdminApi } from './access-control.js'
+import { adminPermission, getAdminRole, getStaffMembers, hasPermission, higherStaffRecipients, rememberMember, resolveAccess, syncMemberRoleFromDiscord, websiteAdminApi } from './access-control.js'
 import { publicAssistant, cleanupAssistant, reviewCommissionDetails, estimateCommission } from './assistant.js'
 import { claimDiscordPurchases, submitBuiltByBitClaim } from './builtbybit.js'
 import { handleProductTools } from './product-tools.js'
@@ -372,6 +372,11 @@ async function completeDiscordLogin(request, env) {
       status: 503,
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': clearStateCookie },
     })
+  }
+  try {
+    await syncMemberRoleFromDiscord(user.id, env)
+  } catch (error) {
+    console.error('Discord role sync failed (non-fatal):', error)
   }
   const token = await createLoginToken(user, env)
   return new Response(null, {
@@ -1236,6 +1241,7 @@ export default {
       try {
         const access = await resolveAccess(user.id, env)
         await rememberMember(user, env)
+        try { await syncMemberRoleFromDiscord(user.id, env) } catch (error) { console.error('Discord role sync failed (non-fatal):', error) }
         const refreshThreshold = hasPermission(access, 'dashboard.view') ? 60 * 60 : 7 * 24 * 60 * 60
         const sessionToken = user.expiresAt - Math.floor(Date.now() / 1000) < refreshThreshold ? await createLoginToken(user, env) : undefined
         return respond({ user: { ...user, ...access }, ...(sessionToken ? { sessionToken } : {}) }, 200, origin)
