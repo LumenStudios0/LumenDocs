@@ -532,6 +532,8 @@ let camDistance = 9
 let camDrag: { x: number; y: number } | null = null
 const smooth = { x: 0, y: 0, z: 0, yaw: 0, set: false }
 
+const NEAR_PLANE = 0.4
+
 function project(vx: number, vy: number, vz: number, width: number, height: number) {
   const cosY = Math.cos(camYaw), sinY = Math.sin(camYaw)
   const x1 = -vx * cosY + vz * sinY
@@ -539,9 +541,78 @@ function project(vx: number, vy: number, vz: number, width: number, height: numb
   const cosP = Math.cos(camPitch), sinP = Math.sin(camPitch)
   const y2 = vy * cosP - z1 * sinP
   const z2 = vy * sinP + z1 * cosP + camDistance
-  if (z2 < 0.4) return null
+  if (z2 < NEAR_PLANE) return null
   const focal = height * 0.95
   return [width / 2 + (x1 / z2) * focal, height / 2 - (y2 / z2) * focal, z2] as const
+}
+
+// Camera-space coordinates for a world point (same rotation as project(), but stops short of the
+// perspective divide) so a whole quad can be clipped against the near plane before any division
+// happens - dividing by a z2 that's still allowed to be ~0 is exactly what was blowing single quads
+// up to cover the whole screen whenever one corner sat just behind the camera.
+function toCamSpace(vx: number, vy: number, vz: number): [number, number, number] {
+  const cosY = Math.cos(camYaw), sinY = Math.sin(camYaw)
+  const x1 = -vx * cosY + vz * sinY
+  const z1 = vx * sinY + vz * cosY
+  const cosP = Math.cos(camPitch), sinP = Math.sin(camPitch)
+  const y2 = vy * cosP - z1 * sinP
+  const z2 = vy * sinP + z1 * cosP + camDistance
+  return [x1, y2, z2]
+}
+
+// Sutherland-Hodgman clip of one polygon against a single plane, expressed as "distFn(point) >= 0
+// means in front of the plane". Walks the edges and, wherever one endpoint is in front and the
+// other behind, inserts the intersection point instead of keeping or dropping the whole quad.
+function clipAgainstPlane(points: [number, number, number][], distFn: (point: [number, number, number]) => number): [number, number, number][] {
+  const out: [number, number, number][] = []
+  for (let i = 0; i < points.length; i++) {
+    const curr = points[i]
+    const prev = points[(i + points.length - 1) % points.length]
+    const currD = distFn(curr)
+    const prevD = distFn(prev)
+    const currIn = currD >= 0
+    const prevIn = prevD >= 0
+    if (currIn !== prevIn) {
+      const t = prevD / (prevD - currD)
+      out.push([prev[0] + (curr[0] - prev[0]) * t, prev[1] + (curr[1] - prev[1]) * t, prev[2] + (curr[2] - prev[2]) * t])
+    }
+    if (currIn) out.push(curr)
+  }
+  return out
+}
+
+// Builds one filled cell from a world-space quad (or any polygon): transforms to camera space,
+// clips against the near plane AND the four side planes of the view frustum, then does the
+// perspective divide on whatever survives. The near-plane clip alone isn't enough: a point can
+// sit comfortably in front of the camera (z2 well past NEAR_PLANE) while still being almost
+// perpendicular to the view direction, and x/z2 or y/z2 blows up toward infinity as that angle
+// approaches 90 degrees - exactly the degenerate case a real FOV would simply cut off. Clipping
+// against the screen's actual left/right/top/bottom edges (in camera space, before the divide)
+// bounds every surviving polygon to something that can only ever cover the visible frame, instead
+// of occasionally exploding into a shape thousands of pixels across. Replaces the old "project all
+// 4 corners, discard the whole quad if any one lands behind the camera" approach everywhere a
+// filled polygon gets added to the scene.
+function pushPolygon(
+  cells: { depth: number; points: number[][]; fill: string }[],
+  worldPoints: readonly (readonly [number, number, number])[],
+  fill: string,
+  width: number,
+  height: number,
+  depthBias = 0,
+) {
+  const focal = height * 0.95
+  const halfW = width / (2 * focal)
+  const halfH = height / (2 * focal)
+  let poly = worldPoints.map(point => toCamSpace(point[0], point[1], point[2]))
+  poly = clipAgainstPlane(poly, point => point[2] - NEAR_PLANE)
+  if (poly.length >= 3) poly = clipAgainstPlane(poly, point => point[0] + point[2] * halfW)
+  if (poly.length >= 3) poly = clipAgainstPlane(poly, point => point[2] * halfW - point[0])
+  if (poly.length >= 3) poly = clipAgainstPlane(poly, point => point[1] + point[2] * halfH)
+  if (poly.length >= 3) poly = clipAgainstPlane(poly, point => point[2] * halfH - point[1])
+  if (poly.length < 3) return
+  const screenPoints = poly.map(point => [width / 2 + (point[0] / point[2]) * focal, height / 2 - (point[1] / point[2]) * focal])
+  const depth = poly.reduce((sum, point) => sum + point[2], 0) / poly.length
+  cells.push({ depth: depth + depthBias, points: screenPoints, fill })
 }
 function drawCam() {
   const canvas = camCanvas.value
@@ -574,7 +645,7 @@ function drawCam() {
   // 2-block one (4x the cells per chunk) - same approximate view distance, a more sane cell count.
   fetchChunks(target.w, cx0 - 3, cx0 + 3, cz0 - 3, cz0 + 3)
   if (store) {
-    const cells: { depth: number; points: (readonly number[])[]; fill: string }[] = []
+    const cells: { depth: number; points: number[][]; fill: string }[] = []
     // Full 3D canopy boxes (trunk sides + leaf top) only get built within this many blocks of the
     // camera - real geometry where it actually reads as a tree close up, a flat tinted patch
     // (already baked into chunk.col by prepareChunk) everywhere farther out. Standard distance-LOD
@@ -590,33 +661,24 @@ function drawCam() {
             const index = j * CHUNK_GRID + i
             const x0 = chunk.cx * 16 + i - smooth.x, z0 = chunk.cz * 16 + j - smooth.z
             const y = chunk.h[index] + 1 - focusY
-            const corners = [[x0, y, z0], [x0 + 1, y, z0], [x0 + 1, y, z0 + 1], [x0, y, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
-            if (corners.some(point => !point)) continue
-            const depth = corners.reduce((sum, point) => sum + point![2], 0) / 4
-            cells.push({ depth, points: corners as unknown as number[][], fill: chunk.col[index] })
+            pushPolygon(cells, [[x0, y, z0], [x0 + 1, y, z0], [x0 + 1, y, z0 + 1], [x0, y, z0 + 1]], chunk.col[index], width, height)
             const lower = Math.min(chunk.h[j * CHUNK_GRID + Math.min(CHUNK_GRID - 1, i + 1)], chunk.h[Math.min(CHUNK_GRID - 1, j + 1) * CHUNK_GRID + i])
             const drop = Math.min(6, chunk.h[index] - lower)
             if (drop > 1) {
-              const wall = [[x0 + 1, y, z0 + 1], [x0, y, z0 + 1], [x0, y - drop, z0 + 1], [x0 + 1, y - drop, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
-              if (!wall.some(point => !point)) cells.push({ depth: depth + 0.01, points: wall as unknown as number[][], fill: shadeColor(blockColor(chunk.m[chunk.c[index]] || 'STONE'), 0.5) })
+              pushPolygon(cells, [[x0 + 1, y, z0 + 1], [x0, y, z0 + 1], [x0, y - drop, z0 + 1], [x0 + 1, y - drop, z0 + 1]],
+                shadeColor(blockColor(chunk.m[chunk.c[index]] || 'STONE'), 0.5), width, height, 0.01)
             }
             const canopyTop = chunk.ch?.[index] ?? chunk.h[index]
             const rise = canopyTop - chunk.h[index]
             if (rise > 0 && x0 * x0 + z0 * z0 < canopyRadius * canopyRadius) {
               const topY = canopyTop + 1 - focusY
               const canopyFill = shadeColor(blockColor(chunk.m[chunk.cc?.[index] ?? chunk.c[index]] || 'OAK_LEAVES'), 1)
-              const topCorners = [[x0, topY, z0], [x0 + 1, topY, z0], [x0 + 1, topY, z0 + 1], [x0, topY, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
-              if (!topCorners.some(point => !point)) {
-                const topDepth = topCorners.reduce((sum, point) => sum + point![2], 0) / 4
-                cells.push({ depth: topDepth - 0.01, points: topCorners as unknown as number[][], fill: canopyFill })
-              }
+              pushPolygon(cells, [[x0, topY, z0], [x0 + 1, topY, z0], [x0 + 1, topY, z0 + 1], [x0, topY, z0 + 1]], canopyFill, width, height, -0.01)
               // Two visible trunk/canopy side faces (south + east) are enough to read as solid from
               // any normal viewing angle without drawing all four every time.
               const sideFill = shadeColor(canopyFill, 0.72)
-              const south = [[x0, y, z0 + 1], [x0 + 1, y, z0 + 1], [x0 + 1, topY, z0 + 1], [x0, topY, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
-              if (!south.some(point => !point)) cells.push({ depth: depth - 0.005, points: south as unknown as number[][], fill: sideFill })
-              const east = [[x0 + 1, y, z0], [x0 + 1, y, z0 + 1], [x0 + 1, topY, z0 + 1], [x0 + 1, topY, z0]].map(point => project(point[0], point[1], point[2], width, height))
-              if (!east.some(point => !point)) cells.push({ depth: depth - 0.005, points: east as unknown as number[][], fill: sideFill })
+              pushPolygon(cells, [[x0, y, z0 + 1], [x0 + 1, y, z0 + 1], [x0 + 1, topY, z0 + 1], [x0, topY, z0 + 1]], sideFill, width, height, -0.005)
+              pushPolygon(cells, [[x0 + 1, y, z0], [x0 + 1, y, z0 + 1], [x0 + 1, topY, z0 + 1], [x0 + 1, topY, z0]], sideFill, width, height, -0.005)
             }
           }
         }
