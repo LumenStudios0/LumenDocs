@@ -9,7 +9,7 @@ import ServerCorePackages from './.vitepress/theme/ServerCorePackages.vue'
 
 # Build your commission
 
-Two ways to get a plugin or a server built.
+Two ways to get a plugin or a server built. Not sure we're a fit? Check our [portfolio](/portfolio) for what we've already shipped.
 
 ## Server Core packages
 
