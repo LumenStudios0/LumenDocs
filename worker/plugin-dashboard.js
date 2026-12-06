@@ -172,25 +172,6 @@ function cleanPlayers(list) {
   })
 }
 
-function cleanTerrain(terrain) {
-  const out = {}
-  if (!terrain || typeof terrain !== 'object') return out
-  for (const [uuid, value] of Object.entries(terrain).slice(0, 4)) {
-    if (!UUID.test(uuid) || !value || !Array.isArray(value.m) || !Array.isArray(value.h)) continue
-    const radius = num(value.r, 4, 16, 12)
-    const size = (radius * 2 + 1) ** 2
-    if (value.h.length !== size || value.c?.length !== size) continue
-    out[uuid.toLowerCase()] = {
-      r: radius, ox: num(value.ox, -3e7, 3e7), oz: num(value.oz, -3e7, 3e7),
-      m: value.m.slice(0, 64).map(item => str(item, 40)),
-      h: value.h.map(item => num(item, -64, 400)),
-      c: value.c.map(item => num(item, 0, 63)),
-      at: Date.now(),
-    }
-  }
-  return out
-}
-
 function cleanFrames(frames) {
   if (!Array.isArray(frames)) return []
   return frames.slice(0, 160).flatMap(frame => Array.isArray(frame) && frame.length >= 7 ? [[
@@ -206,16 +187,24 @@ function cleanEvents(events) {
   ]] : [])
 }
 
+// 16x16 cells per chunk (full 1-block resolution). Chunks sampled by an older plugin build at the
+// previous 8x8/2-block resolution simply fail this length check and are dropped rather than
+// crashing the renderer on a shape it doesn't expect - they get resampled at the new resolution
+// naturally as the plugin explores, same as any other chunk falling out of the refresh window.
+const CHUNK_CELLS = 256
 function cleanChunk(chunk) {
   if (!chunk || typeof chunk !== 'object') return null
-  if (!Array.isArray(chunk.m) || !Array.isArray(chunk.h) || chunk.h.length !== 64 || !Array.isArray(chunk.c) || chunk.c.length !== 64) return null
+  if (!Array.isArray(chunk.m) || !Array.isArray(chunk.h) || chunk.h.length !== CHUNK_CELLS || !Array.isArray(chunk.c) || chunk.c.length !== CHUNK_CELLS) return null
+  const hasCanopy = Array.isArray(chunk.ch) && chunk.ch.length === CHUNK_CELLS && Array.isArray(chunk.cc) && chunk.cc.length === CHUNK_CELLS
   return {
     w: str(chunk.w, 40), cx: Math.trunc(num(chunk.cx, -2000000, 2000000)), cz: Math.trunc(num(chunk.cz, -2000000, 2000000)),
     data: {
-      m: chunk.m.slice(0, 32).map(item => str(item, 40)),
+      m: chunk.m.slice(0, 48).map(item => str(item, 40)),
       h: chunk.h.map(item => Math.trunc(num(item, -64, 400))),
-      c: chunk.c.map(item => Math.trunc(num(item, 0, 31))),
-      d: Array.isArray(chunk.d) && chunk.d.length === 64 ? chunk.d.map(item => Math.trunc(num(item, 0, 60))) : undefined,
+      c: chunk.c.map(item => Math.trunc(num(item, 0, 47))),
+      d: Array.isArray(chunk.d) && chunk.d.length === CHUNK_CELLS ? chunk.d.map(item => Math.trunc(num(item, 0, 60))) : undefined,
+      ch: hasCanopy ? chunk.ch.map(item => Math.trunc(num(item, -64, 400))) : undefined,
+      cc: hasCanopy ? chunk.cc.map(item => Math.trunc(num(item, 0, 47))) : undefined,
     },
   }
 }
@@ -251,16 +240,14 @@ export async function pluginSync(request, env, origin, deps, pluginId = 'gladiat
 
   const now = Date.now()
   const players = cleanPlayers(data.players)
-  const terrain = cleanTerrain(data.terrain)
   const info = data.server && typeof data.server === 'object' ? data.server : {}
   const statements = []
-  const terrainJson = Object.keys(terrain).length ? JSON.stringify({ ...JSON.parse(server.terrain_json || '{}'), ...terrain }) : null
 
   statements.push(env.COMMUNITY_DB.prepare(
     `UPDATE pd_servers SET last_seen_at = ?, plugin_version = ?, mc_version = ?, tps = ?, player_count = ?,
-       live_json = ?, live_at = ?, terrain_json = COALESCE(?, terrain_json) WHERE id = ?`,
+       live_json = ?, live_at = ? WHERE id = ?`,
   ).bind(now, str(info.version, 24), str(info.mc, 24), info.tps == null ? null : round(num(info.tps, 0, 40), 2),
-    num(info.players, 0, 100000, players.length), JSON.stringify(players), now, terrainJson, server.id))
+    num(info.players, 0, 100000, players.length), JSON.stringify(players), now, server.id))
 
   const alerts = Array.isArray(data.alerts) ? data.alerts.slice(0, 50) : []
   for (const alert of alerts) {
@@ -493,7 +480,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   if (!action) {
     if (request.method === 'DELETE') {
       if (!row.perms.has('servers.manage')) return send({ error: 'Only the owner can disconnect a server.' }, 403)
-      await env.COMMUNITY_DB.prepare('UPDATE pd_servers SET revoked = 1, live_json = ?, terrain_json = ? WHERE id = ?').bind('[]', '{}', row.id).run()
+      await env.COMMUNITY_DB.prepare('UPDATE pd_servers SET revoked = 1, live_json = ? WHERE id = ?').bind('[]', row.id).run()
       return send({ ok: true })
     }
     if (request.method === 'GET') return send({ server: serverView(row) })
@@ -520,11 +507,12 @@ export async function pluginDashboard(request, env, origin, path, deps) {
         .bind(now, UUID.test(watch) ? watch : '', UUID.test(watch) ? now + 20000 : 0, row.id).run()
     }
     const players = now - row.live_at < 60000 ? JSON.parse(row.live_json || '[]') : []
-    const terrains = JSON.parse(row.terrain_json || '{}')
-    const terrain = UUID.test(watch) ? terrains[watch] ?? null : null
     const inventory = UUID.test(watch) && row.perms.has('inventory.view') ? JSON.parse(row.inv_json || '{}')[watch] ?? null : null
     const watchlist = Object.fromEntries(((await env.COMMUNITY_DB.prepare('SELECT player_uuid, reason FROM pd_watchlist WHERE server_id = ?').bind(row.id).all()).results || []).map(item => [item.player_uuid, item.reason]))
-    return send({ server: serverView(row), players, terrain, inventory, watchlist, serverTime: now })
+    // The 3D follow cam and the top-down map both render from explored terrain chunks (see
+    // /chunks), not from this endpoint - it only needs to drive the live player positions/watch
+    // heartbeat and inventory above.
+    return send({ server: serverView(row), players, inventory, watchlist, serverTime: now })
   }
 
   if (action === 'alerts') {

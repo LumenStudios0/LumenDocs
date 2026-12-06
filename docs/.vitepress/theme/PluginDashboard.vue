@@ -19,7 +19,11 @@ const api = `/plugin-dashboard/${brand.id}`
 type Plugin = { id: string; name: string; ready: boolean; owned: boolean; blurb: string }
 type Server = { id: string; name: string; online: boolean; lastSeenAt: number | null; players: number; tps: number | null; pluginVersion: string; minecraftVersion: string; tokenHint: string; owner?: boolean; perms?: string[] }
 type Player = { u: string; n: string; w: string; x: number; y: number; z: number; yaw: number; pitch: number; hp: number; item: string; ping: number; gm: string; risk: number; fl: number }
-type Chunk = { cx: number; cz: number; m: string[]; h: number[]; c: number[]; d?: number[]; img?: HTMLCanvasElement; col?: string[] }
+type Chunk = {
+  cx: number; cz: number; m: string[]; h: number[]; c: number[]; d?: number[]
+  ch?: number[]; cc?: number[] // canopy layer: whatever sticks up above ground here (a tree, a roof) - "== h/c" means nothing does
+  img?: HTMLCanvasElement; col?: string[]
+}
 type Alert = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; incidentId?: string; world?: string; x?: number | null; y?: number | null; z?: number | null }
 type IncidentRow = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; hasAi: boolean }
 type Incident = IncidentRow & { world: string; frames: number[][]; events: any[][]; ai: string | null }
@@ -351,20 +355,30 @@ const blockColor = (name: string) => blockColors[name]
 const rgb = (hex: string): [number, number, number] => { const v = parseInt(hex.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255] }
 const shadeColor = (hex: string, factor: number) => { const [r, g, b] = rgb(hex); const f = (n: number) => Math.max(0, Math.min(255, Math.round(n * factor))); return `rgb(${f(r)},${f(g)},${f(b)})` }
 
+const CHUNK_GRID = 16
 function prepareChunk(chunk: Chunk) {
   const col: string[] = []
   const canvas = document.createElement('canvas')
-  canvas.width = 8; canvas.height = 8
+  canvas.width = CHUNK_GRID; canvas.height = CHUNK_GRID
   const ctx = canvas.getContext('2d')!
-  const at = (i: number, j: number) => chunk.h[Math.max(0, Math.min(7, j)) * 8 + Math.max(0, Math.min(7, i))]
-  for (let j = 0; j < 8; j++) {
-    for (let i = 0; i < 8; i++) {
-      const index = j * 8 + i
+  const clamp = (v: number) => Math.max(0, Math.min(CHUNK_GRID - 1, v))
+  const at = (i: number, j: number) => chunk.h[clamp(j) * CHUNK_GRID + clamp(i)]
+  for (let j = 0; j < CHUNK_GRID; j++) {
+    for (let i = 0; i < CHUNK_GRID; i++) {
+      const index = j * CHUNK_GRID + i
       const slope = (at(i - 1, j - 1) - at(i + 1, j + 1)) * 0.07 + (at(i, j - 1) - at(i, j + 1)) * 0.03
       const depth = chunk.d?.[index] || 0
       let factor = Math.max(0.55, Math.min(1.35, 1 + slope + (chunk.h[index] - 64) * 0.0015))
       if (depth > 0) factor *= Math.max(0.35, 1 - depth * 0.045)
-      const color = shadeColor(blockColor(chunk.m[chunk.c[index]] || 'GRASS_BLOCK'), factor)
+      let color = shadeColor(blockColor(chunk.m[chunk.c[index]] || 'GRASS_BLOCK'), factor)
+      // A canopy cell (tree, roof, anything above the walkable ground) reads as a darker tint of
+      // its own color from directly overhead - distinct from open ground without needing a whole
+      // separate top-down legend. The full raised shape still shows up in the 3D follow cam below.
+      const canopyAbove = (chunk.ch?.[index] ?? chunk.h[index]) - chunk.h[index]
+      if (canopyAbove > 0) {
+        color = shadeColor(blockColor(chunk.m[chunk.cc?.[index] ?? chunk.c[index]] || 'OAK_LEAVES'),
+          factor * Math.max(0.5, 1 - Math.min(canopyAbove, 12) * 0.03))
+      }
       col.push(color)
       ctx.fillStyle = color
       ctx.fillRect(i, j, 1, 1)
@@ -556,27 +570,53 @@ function drawCam() {
   const focusY = smooth.y + 1.6
   const store = chunksFor(target.w)
   const cx0 = Math.floor(smooth.x / 16), cz0 = Math.floor(smooth.z / 16)
-  fetchChunks(target.w, cx0 - 4, cx0 + 4, cz0 - 4, cz0 + 4)
+  // Render radius came down from 4 chunks to 3 to offset full 1-block resolution replacing the old
+  // 2-block one (4x the cells per chunk) - same approximate view distance, a more sane cell count.
+  fetchChunks(target.w, cx0 - 3, cx0 + 3, cz0 - 3, cz0 + 3)
   if (store) {
     const cells: { depth: number; points: (readonly number[])[]; fill: string }[] = []
-    for (let dz = -4; dz <= 4; dz++) {
-      for (let dx = -4; dx <= 4; dx++) {
+    // Full 3D canopy boxes (trunk sides + leaf top) only get built within this many blocks of the
+    // camera - real geometry where it actually reads as a tree close up, a flat tinted patch
+    // (already baked into chunk.col by prepareChunk) everywhere farther out. Standard distance-LOD
+    // trade-off: without it, a dense forest a chunk or two out would multiply the painter's-algorithm
+    // shape count far enough to stall the frame.
+    const canopyRadius = 24
+    for (let dz = -3; dz <= 3; dz++) {
+      for (let dx = -3; dx <= 3; dx++) {
         const chunk = store.get(`${cx0 + dx},${cz0 + dz}`)
         if (!chunk?.col) continue
-        for (let j = 0; j < 8; j++) {
-          for (let i = 0; i < 8; i++) {
-            const index = j * 8 + i
-            const x0 = chunk.cx * 16 + i * 2 - smooth.x, z0 = chunk.cz * 16 + j * 2 - smooth.z
+        for (let j = 0; j < CHUNK_GRID; j++) {
+          for (let i = 0; i < CHUNK_GRID; i++) {
+            const index = j * CHUNK_GRID + i
+            const x0 = chunk.cx * 16 + i - smooth.x, z0 = chunk.cz * 16 + j - smooth.z
             const y = chunk.h[index] + 1 - focusY
-            const corners = [[x0, y, z0], [x0 + 2, y, z0], [x0 + 2, y, z0 + 2], [x0, y, z0 + 2]].map(point => project(point[0], point[1], point[2], width, height))
+            const corners = [[x0, y, z0], [x0 + 1, y, z0], [x0 + 1, y, z0 + 1], [x0, y, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
             if (corners.some(point => !point)) continue
             const depth = corners.reduce((sum, point) => sum + point![2], 0) / 4
             cells.push({ depth, points: corners as unknown as number[][], fill: chunk.col[index] })
-            const lower = Math.min(chunk.h[j * 8 + Math.min(7, i + 1)], chunk.h[Math.min(7, j + 1) * 8 + i])
+            const lower = Math.min(chunk.h[j * CHUNK_GRID + Math.min(CHUNK_GRID - 1, i + 1)], chunk.h[Math.min(CHUNK_GRID - 1, j + 1) * CHUNK_GRID + i])
             const drop = Math.min(6, chunk.h[index] - lower)
             if (drop > 1) {
-              const wall = [[x0 + 2, y, z0 + 2], [x0, y, z0 + 2], [x0, y - drop, z0 + 2], [x0 + 2, y - drop, z0 + 2]].map(point => project(point[0], point[1], point[2], width, height))
+              const wall = [[x0 + 1, y, z0 + 1], [x0, y, z0 + 1], [x0, y - drop, z0 + 1], [x0 + 1, y - drop, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
               if (!wall.some(point => !point)) cells.push({ depth: depth + 0.01, points: wall as unknown as number[][], fill: shadeColor(blockColor(chunk.m[chunk.c[index]] || 'STONE'), 0.5) })
+            }
+            const canopyTop = chunk.ch?.[index] ?? chunk.h[index]
+            const rise = canopyTop - chunk.h[index]
+            if (rise > 0 && x0 * x0 + z0 * z0 < canopyRadius * canopyRadius) {
+              const topY = canopyTop + 1 - focusY
+              const canopyFill = shadeColor(blockColor(chunk.m[chunk.cc?.[index] ?? chunk.c[index]] || 'OAK_LEAVES'), 1)
+              const topCorners = [[x0, topY, z0], [x0 + 1, topY, z0], [x0 + 1, topY, z0 + 1], [x0, topY, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
+              if (!topCorners.some(point => !point)) {
+                const topDepth = topCorners.reduce((sum, point) => sum + point![2], 0) / 4
+                cells.push({ depth: topDepth - 0.01, points: topCorners as unknown as number[][], fill: canopyFill })
+              }
+              // Two visible trunk/canopy side faces (south + east) are enough to read as solid from
+              // any normal viewing angle without drawing all four every time.
+              const sideFill = shadeColor(canopyFill, 0.72)
+              const south = [[x0, y, z0 + 1], [x0 + 1, y, z0 + 1], [x0 + 1, topY, z0 + 1], [x0, topY, z0 + 1]].map(point => project(point[0], point[1], point[2], width, height))
+              if (!south.some(point => !point)) cells.push({ depth: depth - 0.005, points: south as unknown as number[][], fill: sideFill })
+              const east = [[x0 + 1, y, z0], [x0 + 1, y, z0 + 1], [x0 + 1, topY, z0 + 1], [x0 + 1, topY, z0]].map(point => project(point[0], point[1], point[2], width, height))
+              if (!east.some(point => !point)) cells.push({ depth: depth - 0.005, points: east as unknown as number[][], fill: sideFill })
             }
           }
         }
@@ -874,7 +914,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
               <button v-for="player in players" :key="player.u" class="pd-row" :class="{ active: player.u === watchId }" @click="watchPlayer(player.u)">
                 <i :style="{ background: riskColor(player.risk) }" /><span>{{ player.n }}</span>
               </button>
-              <p class="pd-muted">Surface terrain fills in as players explore (2-block resolution).</p>
+              <p class="pd-muted">Surface terrain fills in as players explore, at full 1-block resolution with real tree canopies.</p>
             </aside>
           </div>
 
