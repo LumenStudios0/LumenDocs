@@ -15,10 +15,9 @@ export function buildSubscriptionCheckoutParams({ priceId, successUrl, cancelUrl
   params.set('cancel_url', cancelUrl)
   params.set('line_items[0][quantity]', '1')
   params.set('line_items[0][price]', priceId)
-  // Stripe already asks for an email on the Checkout page; this just tells it to prefill the
-  // email field onto the Customer object it creates, so the subscription row below has one
-  // without us collecting payment details ourselves.
-  params.set('customer_creation', 'always')
+  // Stripe always creates a Customer for a subscription-mode session on its own - unlike payment/
+  // setup mode, `customer_creation` isn't a valid param here at all (Stripe rejects the whole
+  // session create call with a 400 if it's set), so there's nothing to configure.
   return params
 }
 
