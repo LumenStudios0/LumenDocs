@@ -49,28 +49,30 @@ interface BotConfig {
   giveaways: { defaultChannelId: string | null }
 }
 
+import PdIcon from './PdIcon.vue'
+
 type Tab = 'overview' | 'activity' | 'licenses' | 'panels' | 'welcome' | 'rules' | 'wiki' | 'prices' | 'tickets' | 'applications' | 'giveaways' | 'polls'
 interface NavItem { id: Tab; label: string; icon: string }
 const nav: { group: string; items: NavItem[] }[] = [
   { group: 'Monitor', items: [
-    { id: 'overview', label: 'Overview', icon: '◎' },
-    { id: 'activity', label: 'Activity', icon: '≡' },
-    { id: 'licenses', label: 'License checks', icon: '⚿' },
+    { id: 'overview', label: 'Overview', icon: 'grid' },
+    { id: 'activity', label: 'Activity', icon: 'pulse' },
+    { id: 'licenses', label: 'License checks', icon: 'key' },
   ] },
   { group: 'Server', items: [
-    { id: 'panels', label: 'Panels', icon: '▦' },
-    { id: 'welcome', label: 'Welcome', icon: '👋' },
-    { id: 'rules', label: 'Rules', icon: '📖' },
-    { id: 'wiki', label: 'Wiki', icon: '🔗' },
-    { id: 'prices', label: 'Prices', icon: '💵' },
+    { id: 'panels', label: 'Panels', icon: 'server' },
+    { id: 'welcome', label: 'Welcome', icon: 'wave' },
+    { id: 'rules', label: 'Rules', icon: 'book' },
+    { id: 'wiki', label: 'Wiki', icon: 'link' },
+    { id: 'prices', label: 'Prices', icon: 'tag' },
   ] },
   { group: 'Support', items: [
-    { id: 'tickets', label: 'Tickets', icon: '🎫' },
-    { id: 'applications', label: 'Applications', icon: '📨' },
+    { id: 'tickets', label: 'Tickets', icon: 'ticket' },
+    { id: 'applications', label: 'Applications', icon: 'mail' },
   ] },
   { group: 'Community', items: [
-    { id: 'giveaways', label: 'Giveaways', icon: '🎁' },
-    { id: 'polls', label: 'Polls', icon: '📊' },
+    { id: 'giveaways', label: 'Giveaways', icon: 'gift' },
+    { id: 'polls', label: 'Polls', icon: 'chart' },
   ] },
 ]
 const allTabs = nav.flatMap((g) => g.items)
@@ -464,7 +466,7 @@ onUnmounted(() => {
           :aria-current="tab === item.id ? 'page' : undefined"
           @click="selectTab(item.id)"
         >
-          <span class="bd-nav-icon" aria-hidden="true">{{ item.icon }}</span>
+          <span class="bd-nav-icon" aria-hidden="true"><PdIcon :name="item.icon" :size="17" /></span>
           <span>{{ item.label }}</span>
           <span v-if="item.id === 'tickets' && openTickets.length" class="bd-badge">{{ openTickets.length }}</span>
           <span v-if="item.id === 'applications' && pendingApplications.length" class="bd-badge is-warn">{{ pendingApplications.length }}</span>
@@ -851,7 +853,7 @@ onUnmounted(() => {
                   <div v-for="(q, qi) in role.questions" :key="qi" class="bd-row-inline"><input v-model="role.questions[qi]" placeholder="Question" maxlength="150" /><button type="button" class="bd-remove" @click="removeQuestion(role, qi)" aria-label="Remove question">&times;</button></div>
                   <button type="button" class="bd-add bd-add-sm" @click="addQuestion(role)">+ Add question</button>
                 </div>
-                <button type="button" class="bd-add" @click="addRow(config.applications.roles, { key: '', label: '', emoji: '📨', questions: [''] })">+ Add role</button>
+                <button type="button" class="bd-add" @click="addRow(config.applications.roles, { key: '', label: '', emoji: 'mail', questions: [''] })">+ Add role</button>
               </div>
               <div class="bd-actions">
                 <button type="button" class="bd-primary" :disabled="saving.applications" @click="saveSection('applications', 'Applications')">{{ saving.applications ? 'Saving…' : 'Save application setup' }}</button>
@@ -953,7 +955,7 @@ onUnmounted(() => {
 .bd-nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #b7b0dd; font-size: .8rem; font-weight: 600; text-align: left; transition: background .18s, color .18s, transform .18s; }
 .bd-nav-item:hover { background: #17143a; color: #fff; transform: translateX(2px); }
 .bd-nav-item.is-active { background: linear-gradient(90deg, #2a2466, #1a1747); border-color: #4a3fa0; color: #fff; box-shadow: inset 3px 0 0 var(--bd-accent); }
-.bd-nav-icon { width: 20px; text-align: center; opacity: .85; }
+.bd-nav-icon { display: inline-flex; width: 22px; justify-content: center; color: #a99cff; }
 .bd-badge { margin-left: auto; min-width: 20px; padding: 2px 7px; border-radius: 999px; background: #3b2fa0; color: #fff; font-size: .66rem; text-align: center; }
 .bd-badge.is-warn { background: #7a4a12; color: #ffe2b5; }
 
