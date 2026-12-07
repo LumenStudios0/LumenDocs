@@ -12,7 +12,8 @@ interface Poll { message_id: string; channel_id: string; author_id: string; ques
 type RuleItem = { heading: string; body: string }
 type LinkItem = { label: string; url: string }
 type TierItem = { name: string; price: string; body: string }
-type CategoryItem = { key: string; label: string; emoji: string; description: string }
+type TicketFormField = { label: string; style: 'short' | 'paragraph'; required: boolean }
+type CategoryItem = { key: string; label: string; emoji: string; description: string; form?: { enabled: boolean; fields: TicketFormField[] } }
 type RoleItem = { key: string; label: string; emoji: string; questions: string[] }
 
 interface BotConfig {
@@ -21,7 +22,7 @@ interface BotConfig {
   rules: { channelId: string | null; title: string; rules: RuleItem[] }
   wiki: { channelId: string | null; links: LinkItem[]; plugins: unknown[] }
   prices: { channelId: string | null; tiers: TierItem[]; note: string }
-  tickets: { panelChannelId: string | null; staffRoleIds: string[]; categories: CategoryItem[]; transcriptChannelId: string | null }
+  tickets: { panelChannelId: string | null; staffRoleIds: string[]; categories: CategoryItem[]; transcriptChannelId: string | null; openingMessage: string; parentCategoryId: string | null }
   applications: { panelChannelId: string | null; pendingChannelId: string | null; acceptedChannelId: string | null; declinedChannelId: string | null; reviewerRoleIds: string[]; roles: RoleItem[] }
   giveaways: { defaultChannelId: string | null }
 }
@@ -195,6 +196,16 @@ function toggleReviewerRole(roleId: string) {
   if (i === -1) list.push(roleId); else list.splice(i, 1)
 }
 function addRow<T>(list: T[], row: T) { list.push(row) }
+// Pre-ticket popup settings. Discord allows at most 5 fields per popup.
+function setCategoryForm(cat: CategoryItem, enabled: boolean) {
+  if (!cat.form) cat.form = { enabled: false, fields: [] }
+  cat.form.enabled = enabled
+}
+function addFormField(cat: CategoryItem) {
+  if (!cat.form) cat.form = { enabled: true, fields: [] }
+  if (cat.form.fields.length < 5) cat.form.fields.push({ label: '', style: 'short', required: true })
+}
+function removeFormField(cat: CategoryItem, index: number) { cat.form?.fields.splice(index, 1) }
 function removeRow<T>(list: T[], index: number) { list.splice(index, 1) }
 function addQuestion(role: RoleItem) { role.questions.push('') }
 function removeQuestion(role: RoleItem, index: number) { role.questions.splice(index, 1) }
@@ -319,6 +330,8 @@ onUnmounted(() => { window.removeEventListener('lumen-discord-user', sessionChan
       <section v-else-if="tab === 'tickets'" class="bd-form">
         <label>Panel channel<select v-model="config.tickets.panelChannelId"><option :value="null">— choose —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
         <label>Transcript channel<select v-model="config.tickets.transcriptChannelId"><option :value="null">— choose —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
+        <label>Ticket category (Discord category new ticket channels go under)<select v-model="config.tickets.parentCategoryId"><option :value="null">— same as panel —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
+        <label>Opening message<textarea v-model="config.tickets.openingMessage" rows="3" maxlength="4000" placeholder="Leave blank for the default. Use {user} to mention the person who opened the ticket."></textarea></label>
         <fieldset class="bd-roles"><legend>Staff roles (pinged + can view every ticket)</legend>
           <label v-for="r in roles" :key="r.id" class="bd-check"><input type="checkbox" :checked="config.tickets.staffRoleIds.includes(r.id)" @change="toggleStaffRole(r.id)" /> {{ r.name }}</label>
         </fieldset>
@@ -328,6 +341,18 @@ onUnmounted(() => { window.removeEventListener('lumen-discord-user', sessionChan
             <input v-model="cat.label" placeholder="Label" maxlength="40" />
             <input v-model="cat.key" placeholder="key" maxlength="20" class="bd-mini" />
             <textarea v-model="cat.description" placeholder="Description" rows="2" maxlength="150"></textarea>
+            <div class="bd-form-block">
+              <label class="bd-check"><input type="checkbox" :checked="!!cat.form?.enabled" @change="setCategoryForm(cat, ($event.target as HTMLInputElement).checked)" /> Show a form before this ticket opens</label>
+              <template v-if="cat.form?.enabled">
+                <div v-for="(f, j) in cat.form.fields" :key="j" class="bd-row bd-row-inline">
+                  <input v-model="f.label" placeholder="Question" maxlength="45" />
+                  <select v-model="f.style" class="bd-mini"><option value="short">Short</option><option value="paragraph">Paragraph</option></select>
+                  <label class="bd-check"><input type="checkbox" v-model="f.required" /> Required</label>
+                  <button type="button" class="bd-remove" @click="removeFormField(cat, j)" aria-label="Remove question">&times;</button>
+                </div>
+                <button type="button" class="bd-add" :disabled="cat.form.fields.length >= 5" @click="addFormField(cat)">+ Add question (max 5)</button>
+              </template>
+            </div>
             <button type="button" class="bd-remove" @click="removeRow(config.tickets.categories, i)" aria-label="Remove category">&times;</button>
           </div>
           <button type="button" class="bd-add" @click="addRow(config.tickets.categories, { key: '', label: '', emoji: '💬', description: '' })">+ Add category</button>
