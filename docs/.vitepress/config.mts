@@ -1,23 +1,39 @@
 import { defineConfig } from 'vitepress'
 
 const staffSidebar = [
-  { text: 'Staff operations', items: [
+  { text: 'Overview', items: [
     { text: 'Command center', link: '/staff/' },
-    { text: 'Live team availability', link: '/staff/?view=availability' },
-    { text: 'Task board', link: '/staff/?view=tasks' },
-    { text: 'Warnings', link: '/staff/?view=warnings' },
-    { text: 'Commissions', link: '/staff/?view=commissions' },
-    { text: 'Onboarding', link: '/staff/?view=onboarding' },
-    { text: 'Practice', link: '/staff/?view=practice' },
-    { text: 'Guide feedback', link: '/staff/?view=feedback' },
-    { text: 'Staff Dashboard', link: '/admin/' },
-    { text: 'Discord bot dashboard', link: '/admin/bot' },
-    { text: 'Ticket queue & updates', link: '/admin/#tickets' },
-    { text: 'Staff leaderboard', link: '/admin/leaderboard' },
-    { text: 'Grant coupons', link: '/admin/coupons' },
+  ] },
+  { text: 'Team', items: [
+    { text: 'Daily', items: [
+      { text: 'Live availability', link: '/staff/?view=availability' },
+      { text: 'Task board', link: '/staff/?view=tasks' },
+    ] },
+    { text: 'Oversight', items: [
+      { text: 'Warnings', link: '/staff/?view=warnings' },
+      { text: 'Onboarding', link: '/staff/?view=onboarding' },
+      { text: 'Practice', link: '/staff/?view=practice' },
+      { text: 'Staff leaderboard', link: '/admin/leaderboard' },
+    ] },
+  ] },
+  { text: 'Customers', items: [
+    { text: 'Support', items: [
+      { text: 'Ticket queue & updates', link: '/admin/#tickets' },
+      { text: 'Guide feedback', link: '/staff/?view=feedback' },
+    ] },
+    { text: 'Commissions & sales', items: [
+      { text: 'Commissions', link: '/staff/?view=commissions' },
+      { text: 'Grant coupons', link: '/admin/coupons' },
+    ] },
+  ] },
+  { text: 'Store', items: [
     { text: 'Plugins & products', link: '/admin/#products' },
+  ] },
+  { text: 'Admin', items: [
+    { text: 'Staff Dashboard', link: '/admin/' },
     { text: 'Users & roles', link: '/admin/#roles' },
     { text: 'Website settings', link: '/admin/#settings' },
+    { text: 'Discord bot dashboard', link: '/admin/bot' },
   ] },
   { text: 'Knowledge library', items: [
     { text: 'Staff handbook', link: '/staff/?category=Staff%20handbook' },
