@@ -13,13 +13,13 @@ import LoyaltyCenter from './LoyaltyCenter.vue'
 import LumenPoints from './LumenPoints.vue'
 import PointsShop from './PointsShop.vue'
 import CouponCenter from './CouponCenter.vue'
-import StaffProgression from './StaffProgression.vue'
 import MemberProfiles from './MemberProfiles.vue'
 import MemberIdentity from './MemberIdentity.vue'
 import AccountLicenseOverview from './AccountLicenseOverview.vue'
 import AccountSettings from './AccountSettings.vue'
 import AdminDashboard from './AdminDashboard.vue'
 import BotDashboard from './BotDashboard.vue'
+import LumenOps from './LumenOps.vue'
 import PluginDashboard from './PluginDashboard.vue'
 import PluginDashboardsHub from './PluginDashboardsHub.vue'
 import DocsAssistant from './DocsAssistant.vue'
@@ -55,13 +55,13 @@ export default {
     app.component('LumenPoints', LumenPoints)
     app.component('PointsShop', PointsShop)
     app.component('CouponCenter', CouponCenter)
-    app.component('StaffProgression', StaffProgression)
     app.component('MemberProfiles', MemberProfiles)
     app.component('MemberIdentity', MemberIdentity)
     app.component('AccountLicenseOverview', AccountLicenseOverview)
     app.component('AccountSettings', AccountSettings)
     app.component('AdminDashboard', AdminDashboard)
     app.component('BotDashboard', BotDashboard)
+    app.component('LumenOps', LumenOps)
     app.component('HomeExperience', HomeExperience)
     app.component('LoginPage', LoginPage)
     app.component('CommunityWorkspace', CommunityWorkspace)
@@ -727,6 +727,18 @@ export default {
             ]),
           ]),
           h('div', { class: 'lumen-nav-report-group' }, [
+            h('a', {
+              class: 'lumen-report-button lumen-shop-button',
+              href: 'https://store.lumenstudio.fyi',
+              target: '_blank',
+              rel: 'noreferrer',
+              'aria-label': 'Open the Lumen Studios shop',
+            }, [
+              h('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, [
+                h('path', { d: 'M6 8h12l-1 11a2 2 0 0 1-2 1.8H9A2 2 0 0 1 7 19zM9 8a3 3 0 0 1 6 0' }),
+              ]),
+              h('span', 'Shop'),
+            ]),
             h('a', {
               class: 'lumen-report-button',
               href: isStaff.value ? '/staff/' : '/reports/',

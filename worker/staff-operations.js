@@ -83,9 +83,9 @@ export async function ticketWaitEstimates(db) {
   const samples = await rows(db, `
     SELECT t.type,t.created_at AS opened_at,MIN(r.created_at) AS first_reply_at
     FROM community_tickets t JOIN community_replies r ON r.ticket_id=t.id AND r.staff=1
-    WHERE t.created_at >= ? AND r.created_at >= t.created_at
-    GROUP BY t.id ORDER BY t.created_at DESC LIMIT 1000
-  `, new Date(Date.now() - 30 * 86400000).toISOString())
+    WHERE r.created_at >= t.created_at
+    GROUP BY t.id
+  `)
   const byType = new Map()
   for (const r of samples) {
     const elapsed = Date.parse(r.first_reply_at) - Date.parse(r.opened_at)
@@ -97,13 +97,13 @@ export async function ticketWaitEstimates(db) {
   return Object.fromEntries([...byType].filter(([, values]) => values.length >= 3).map(([type, values]) => {
     const minutes = Math.max(1, Math.ceil(values.reduce((sum, value) => sum + value, 0) / values.length / 60000))
     return [type, { minutes, label: `About ${minutes} minutes — not guaranteed`,
-      basis: `Mean initial staff reply time for ${values.length} ${type} tickets opened in the last 30 days; not a guarantee.` }]
+      basis: `Mean initial staff reply time across ${values.length} ${type} tickets; not a guarantee.` }]
   }))
 }
 
 export const estimatedWait = (ticket, estimates = {}) => ticket.status === 'closed'
   ? { minutes: null, label: 'Closed', basis: 'This ticket is closed.' }
-  : estimates[ticket.type] || { minutes: null, label: 'Not enough recent data', basis: 'At least 3 initial staff replies for this type in the last 30 days are required; not a guarantee.' }
+  : estimates[ticket.type] || { minutes: null, label: 'Not enough recent data', basis: 'At least 3 initial staff replies for this type are required; not a guarantee.' }
 
 // Aggregate-only context for the server-local assistant; never include stored user text.
 export async function staffOperationalSummary(env, access) {

@@ -9,13 +9,12 @@ import { useSiteDialog } from './site-dialog'
 import RichContent from './RichContent.vue'
 import RichEditor from './RichEditor.vue'
 import TrialRequests from './TrialRequests.vue'
-import StaffProgression from './StaffProgression.vue'
 import { safeUrl } from './rich-text.mjs'
 import { studioRequest } from './studio-api'
 import { isAllowedDeliveryFilename, isValidDeliverySize, MAX_DELIVERY_SIZE } from '../../../shared/commission-delivery.mjs'
 const { confirm: confirmSiteAction } = useSiteDialog()
 
-type Tab = 'tickets' | 'issues' | 'notifications' | 'status' | 'trials' | 'progression'
+type Tab = 'tickets' | 'issues' | 'notifications' | 'status' | 'trials'
 const props = defineProps<{ permissions: string[] }>()
 const can = (permission: string) => props.permissions.includes(permission)
 const tab = ref<Tab>('tickets')
@@ -110,14 +109,13 @@ function visibilityChanged() {
   } else if (leaseTicket) void updateLease()
 }
 function hashChanged() {
-  if (window.location.hash === '#staff-leaderboard' && can('tickets.view')) void changeTab('progression')
 }
 const tabs: { id: Tab; name: string }[] = [
   { id: 'tickets', name: 'Website tickets' }, { id: 'issues', name: 'Known issues (#known-issues)' },
   { id: 'notifications', name: 'Publish notifications' }, { id: 'status', name: 'Service status' },
-  { id: 'trials', name: 'Trial requests' }, { id: 'progression', name: 'Staff leaderboard' },
+  { id: 'trials', name: 'Trial requests' },
 ]
-const allowedTabs = computed(() => tabs.filter(item => can(item.id === 'tickets' || item.id === 'progression' ? 'tickets.view' : item.id === 'issues' ? 'issues.manage' : item.id === 'notifications' ? 'notifications.manage' : item.id === 'trials' ? 'licenses.grant' : 'status.manage')))
+const allowedTabs = computed(() => tabs.filter(item => can(item.id === 'tickets' ? 'tickets.view' : item.id === 'issues' ? 'issues.manage' : item.id === 'notifications' ? 'notifications.manage' : item.id === 'trials' ? 'licenses.grant' : 'status.manage')))
 function textError(value: unknown) { return value instanceof Error ? value.message : 'Staff request failed.' }
 async function load(target = 1) {
   stopLease()
@@ -127,7 +125,7 @@ async function load(target = 1) {
   serviceReady.value = false; serviceUnavailable.value = false
   try {
     token = getDiscordSession()
-    if (targetTab === 'trials' || targetTab === 'progression') {
+    if (targetTab === 'trials') {
       serviceReady.value = true
     } else if (targetTab === 'status') {
       const result = await communityRequest<{ services: Service[] }>('/status')
@@ -358,7 +356,7 @@ function sessionChanged() {
 watch(allowedTabs, items => {
   if (!items.some(item => item.id === tab.value) && items.length) { tab.value = items[0].id; void load() }
 })
-onMounted(() => { if (window.location.hash === '#staff-leaderboard' && can('tickets.view')) tab.value = 'progression'; if (!allowedTabs.value.some(item => item.id === tab.value) && allowedTabs.value.length) tab.value = allowedTabs.value[0].id; void load(); window.addEventListener('hashchange', hashChanged); window.addEventListener('lumen-discord-user', sessionChanged); window.addEventListener('storage', sessionChanged); document.addEventListener('visibilitychange', visibilityChanged); leaseTimer = setInterval(() => { if (!document.hidden) void updateLease() }, 30000) })
+onMounted(() => { if (!allowedTabs.value.some(item => item.id === tab.value) && allowedTabs.value.length) tab.value = allowedTabs.value[0].id; void load(); window.addEventListener('hashchange', hashChanged); window.addEventListener('lumen-discord-user', sessionChanged); window.addEventListener('storage', sessionChanged); document.addEventListener('visibilitychange', visibilityChanged); leaseTimer = setInterval(() => { if (!document.hidden) void updateLease() }, 30000) })
 onUnmounted(() => { generation++; stopLease(); clearInterval(leaseTimer); window.removeEventListener('hashchange', hashChanged); window.removeEventListener('lumen-discord-user', sessionChanged); window.removeEventListener('storage', sessionChanged); document.removeEventListener('visibilitychange', visibilityChanged) })
 </script>
 
@@ -371,7 +369,6 @@ onUnmounted(() => { generation++; stopLease(); clearInterval(leaseTimer); window
     <p v-if="serviceUnavailable" class="website-note">Staff actions are disabled until the website service is connected. The Worker deployment must succeed with D1 access and both community migrations applied.</p><p v-if="notice" class="website-message" role="status">{{ notice }}</p><p v-if="loading" role="status" class="website-note">Loading authorized website data…</p>
 
     <TrialRequests v-if="tab === 'trials' && can('licenses.grant')" staff />
-    <StaffProgression v-if="tab === 'progression' && can('tickets.view')" />
     <fieldset class="website-service-controls" :disabled="loading || saving || !serviceReady" aria-label="Staff website service controls">
     <template v-if="tab === 'tickets'">
       <div v-if="!selected" class="ticket-filters"><label>Status<select v-model="ticketStatus" :disabled="saving" @change="load(1)"><option value="all">All statuses</option><option value="open">Open</option><option value="waiting">Waiting</option><option value="closed">Closed</option></select></label><label>Assignment<select v-model="assignmentFilter" :disabled="saving" @change="load(1)"><option value="all">Everyone</option><option value="unassigned">Unassigned</option><option v-if="currentStaffId" :value="currentStaffId">Assigned to me</option><option v-for="member in members.filter(item => item.id !== currentStaffId)" :key="member.id" :value="member.id">{{ member.name }}</option></select></label><form @submit.prevent="load(1)"><label>Label<input v-model="labelFilter" maxlength="30" placeholder="bug, urgent, billing"></label><button type="submit" :disabled="loading || saving">Filter</button></form></div>
@@ -384,6 +381,8 @@ onUnmounted(() => { generation++; stopLease(); clearInterval(leaseTimer); window
         <form v-if="can('tickets.escalate')" class="website-panel" @submit.prevent="escalate"><h3>Escalate ticket</h3><label>Reason<textarea v-model="escalationReason" required maxlength="1000" rows="2" /></label><label>Target staff member<select v-model="escalationTarget"><option value="">No specific target</option><option v-for="member in members" :key="member.id" :value="member.id">{{ member.name }}</option></select></label><button type="submit" :disabled="saving">Escalate</button></form>
         <form v-if="can('tickets.manage')" @submit.prevent="saveFollowUp"><label>Follow-up reminder (hours)<input v-model.number="followUpHours" type="number" min="1" max="168" step="1" required></label><p class="website-note">Uses the existing Discord webhook reminder; default 24 hours.</p><button type="submit" :disabled="saving">Save reminder interval</button></form>
         <p class="website-note" role="status">Discord alert: {{ !selected.alertConfigured ? 'Webhook is not configured. Set DISCORD_BUG_REPORT_WEBHOOK on the Worker.' : selected.alert?.state || 'No alert recorded' }}<span v-if="selected.alert?.lastError"> · {{ selected.alert.lastError }}</span></p><button v-if="can('tickets.alerts') && selected.alertConfigured && selected.alert && ['pending', 'failed'].includes(selected.alert.state)" type="button" :disabled="saving" @click="retryAlert">Retry Discord alert</button>
+        <p v-if="selected.discordLinked" class="website-note">🔗 Linked to a Discord ticket channel. Replies here also post in that channel, and messages sent there appear below automatically.</p>
+        <details v-if="selected.discordTranscript"><summary>Discord transcript (saved when the channel closed)</summary><pre class="ticket-transcript">{{ selected.discordTranscript }}</pre></details>
         <article class="ticket-message"><p class="website-meta">{{ selected.customerName }} · Original request</p><RichContent :text="selected.body" /><p v-if="selected.serverSoftware" class="website-note">{{ selected.serverSoftware }} · Minecraft {{ selected.minecraftVersion }}</p></article>
         <div v-if="selected.type === 'commission'" class="website-panel commission-price-panel"><h4>Commission payment</h4><p v-if="selected.commission?.status === 'paid'" class="website-note">Paid · ${{ ((selected.commission.priceCents ?? 0) / 100).toFixed(2) }}<span v-if="selected.commission.paidAt"> · {{ communityDate(selected.commission.paidAt) }}</span></p><p v-else-if="selected.commission?.status === 'awaiting_payment'" class="website-note">Awaiting payment · ${{ ((selected.commission.priceCents ?? 0) / 100).toFixed(2) }}</p><p v-else class="website-note">Not priced yet.</p><form v-if="can('tickets.manage') && selected.commission?.status !== 'paid'" @submit.prevent="setCommissionPrice"><label>{{ selected.commission?.status === 'awaiting_payment' ? 'Change price (USD)' : 'Set price (USD)' }}<input v-model="commissionPriceDraft" type="number" min="1" max="100000" step="0.01" required placeholder="150.00"></label><button class="website-primary" type="submit" :disabled="saving">{{ selected.commission?.status === 'awaiting_payment' ? 'Update price' : 'Send price to customer' }}</button></form>
           <template v-if="can('tickets.manage') && selected.commission?.status === 'paid'">
