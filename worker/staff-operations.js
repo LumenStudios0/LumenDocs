@@ -79,6 +79,9 @@ export async function ticketEditors(env, ticketId, currentStaffId) {
   })), currentStaffId }
 }
 
+// Every non-commission ticket type shares one estimate; commissions keep their own.
+export const waitBucket = type => type === 'commission' ? 'commission' : 'general'
+
 export async function ticketWaitEstimates(db) {
   const samples = await rows(db, `
     SELECT t.type,t.created_at AS opened_at,MIN(r.created_at) AS first_reply_at
@@ -86,24 +89,26 @@ export async function ticketWaitEstimates(db) {
     WHERE r.created_at >= t.created_at
     GROUP BY t.id
   `)
-  const byType = new Map()
+  const byBucket = new Map()
   for (const r of samples) {
     const elapsed = Date.parse(r.first_reply_at) - Date.parse(r.opened_at)
     if (!Number.isFinite(elapsed) || elapsed < 0) continue
-    const values = byType.get(r.type) || []
+    const bucket = waitBucket(r.type)
+    const values = byBucket.get(bucket) || []
     values.push(elapsed)
-    byType.set(r.type, values)
+    byBucket.set(bucket, values)
   }
-  return Object.fromEntries([...byType].filter(([, values]) => values.length >= 3).map(([type, values]) => {
+  return Object.fromEntries([...byBucket].filter(([, values]) => values.length >= 3).map(([bucket, values]) => {
     const minutes = Math.max(1, Math.ceil(values.reduce((sum, value) => sum + value, 0) / values.length / 60000))
-    return [type, { minutes, label: `About ${minutes} minutes — not guaranteed`,
-      basis: `Mean initial staff reply time across ${values.length} ${type} tickets; not a guarantee.` }]
+    const scope = bucket === 'commission' ? 'commission tickets' : 'non-commission tickets'
+    return [bucket, { minutes, label: `About ${minutes} minutes — not guaranteed`,
+      basis: `Mean initial staff reply time across ${values.length} ${scope}; not a guarantee.` }]
   }))
 }
 
 export const estimatedWait = (ticket, estimates = {}) => ticket.status === 'closed'
   ? { minutes: null, label: 'Closed', basis: 'This ticket is closed.' }
-  : estimates[ticket.type] || { minutes: null, label: 'Not enough recent data', basis: 'At least 3 initial staff replies for this type are required; not a guarantee.' }
+  : estimates[waitBucket(ticket.type)] || { minutes: null, label: 'Not enough recent data', basis: 'At least 3 initial staff replies for this kind of ticket are required; not a guarantee.' }
 
 // Aggregate-only context for the server-local assistant; never include stored user text.
 export async function staffOperationalSummary(env, access) {

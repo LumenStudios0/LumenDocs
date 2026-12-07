@@ -7,6 +7,7 @@ import { messageProfiles } from './profiles.js'
 import { ticketClosureStatements } from './staff-progression.js'
 import { createCommissionCheckout, setCommissionPrice } from './commission-payments.js'
 import { startCommissionDelivery, uploadCommissionDeliveryPart, completeCommissionDelivery, cancelCommissionDelivery, streamCommissionDelivery } from './commission-delivery.js'
+import { forward, relayTicketMessage } from './bot-dashboard.js'
 
 const STATUS_VALUES = new Set(['operational', 'degraded', 'outage', 'maintenance'])
 const SERVICES = [
@@ -58,6 +59,7 @@ function ticketView(row, staff = false, estimates = {}) {
       ...(row.escalation_target_id ? { targetId: row.escalation_target_id } : {}),
     } : null,
     followUpHours: row.follow_up_hours ?? 24,
+    discordLinked: Boolean(row.discord_channel_id),
     ...(row.type === 'commission' ? { commission: {
       priceCents: row.commission_price_cents ?? null,
       status: row.commission_payment_status || 'none',
@@ -286,7 +288,7 @@ async function ticketDetail(request, env, user, deps, id, isStaff) {
       ...ticketView(row, isStaff, deps.ticketEstimates),
       ...(isStaff ? { alertConfigured: Boolean(env.DISCORD_BUG_REPORT_WEBHOOK), alert: await env.COMMUNITY_DB.prepare(
         'SELECT state, attempts, last_error AS lastError FROM community_ticket_alerts WHERE ticket_id = ?',
-      ).bind(id).first() } : {}),
+      ).bind(id).first(), discordTranscript: row.transcript || null } : {}),
     },
     replies: (replies.results ?? []).map(reply => ({
       id: reply.id, body: reply.body, authorName: reply.author_name,
@@ -336,6 +338,11 @@ async function addReply(request, env, user, deps, id, isStaff) {
       : 'This ticket closed before your reply was saved.',
     ...(isStaff ? { code: 'TICKET_REPLY_CONFLICT' } : {}),
   }, 409, deps.respond)
+  if (ticket.discord_channel_id) {
+    await relayTicketMessage(env, ticket.discord_channel_id, {
+      authorId: user.id, authorName: user.globalName || user.username, staff: isStaff, body: cleanText(parsed.value.body),
+    }).catch(error => console.error('Ticket message relay failed:', error))
+  }
   return json(request, { ok: true }, 200, deps.respond)
 }
 
@@ -517,6 +524,30 @@ async function staffTickets(request, env, url, deps) {
     values, page,
   )
   return json(request, { ...result, items: result.items.map(row => ticketView(row, true, deps.ticketEstimates)) }, 200, deps.respond)
+}
+
+// Deletes the Discord channel first; only when that succeeds (or the channel is already gone) is the
+// website ticket removed, so the two sides can't drift apart. Replies, alerts and routing rows cascade.
+async function deleteStaffTicket(request, env, deps, id, user) {
+  const row = await env.COMMUNITY_DB.prepare('SELECT id, title, discord_channel_id FROM community_tickets WHERE id = ?').bind(id).first()
+  if (!row) return json(request, { error: 'Ticket not found' }, 404, deps.respond)
+  if (row.discord_channel_id && env.DISCORD_GUILD_ID) {
+    const result = await forward(env, `/guilds/${env.DISCORD_GUILD_ID}/tickets/${row.discord_channel_id}/delete`, {
+      method: 'POST', body: {}, actor: `${user.id}:staff`,
+    })
+    if (result.error || (result.status !== 404 && !result.payload?.ok)) {
+      return json(request, { error: 'Could not delete the Discord channel, so the ticket was kept. Check the bot is online and try again.' }, 502, deps.respond)
+    }
+  }
+  const now = new Date().toISOString()
+  const results = await env.COMMUNITY_DB.batch([
+    env.COMMUNITY_DB.prepare(`INSERT INTO website_access_audit(id,actor_id,actor_role,action,target,details,created_at)
+      VALUES (?,?,?,'staff.ticket_deleted',?,'{}',?)`).bind(crypto.randomUUID(), user.id, (await resolveAccess(user.id, env)).role, id, now),
+    env.COMMUNITY_DB.prepare('DELETE FROM community_tickets WHERE id = ?').bind(id),
+  ])
+  return results[1].meta?.changes
+    ? json(request, { ok: true }, 200, deps.respond)
+    : json(request, { error: 'Ticket not found' }, 404, deps.respond)
 }
 
 async function updateStaffTicket(request, env, deps, id, user) {
@@ -1213,6 +1244,7 @@ export async function handleCommunity(request, env, origin, path, deps) {
     }
     match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})$/i)
     if (match && request.method === 'PUT') return updateStaffTicket(request, env, deps, match[1], user)
+    if (match && request.method === 'DELETE') return deleteStaffTicket(request, env, deps, match[1], user)
     match = suffix.match(/^\/staff\/tickets\/([0-9a-f-]{36})\/commission-price$/i)
     if (match && request.method === 'POST') {
       const parsed = await bodyJson(request)

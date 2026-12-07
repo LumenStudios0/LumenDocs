@@ -14,6 +14,7 @@ import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js
 import { handleStripeWebhook } from './commission-payments.js'
 import { handleStore } from './store.js'
 import { botAdminApi } from './bot-dashboard.js'
+import { botTicketSync } from './bot-tickets.js'
 
 const jsonHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -1154,6 +1155,10 @@ export default {
       // Called by Stripe directly, not a signed-in browser - no Discord session, no CORS handling.
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 })
       return handleStripeWebhook(request, env)
+    }
+    if (path.startsWith('/bot/tickets/')) {
+      // Called by LumenCentral directly (bearer token, see bot-tickets.js) - not a signed-in browser.
+      return botTicketSync(request, env, path)
     }
 
     const origin = request.headers.get('Origin') ?? requestUrl.origin

@@ -20,7 +20,7 @@ function botApiBase(env) {
   return base
 }
 
-async function forward(env, upstreamPath, { method = 'GET', body, actor } = {}) {
+export async function forward(env, upstreamPath, { method = 'GET', body, actor } = {}) {
   const base = botApiBase(env)
   if (!base) return { error: 'The Discord bot dashboard is not configured (BOT_API_URL/BOT_API_TOKEN/DISCORD_GUILD_ID).', status: 503 }
   const upstream = new URL(upstreamPath, base)
@@ -59,6 +59,17 @@ async function readJsonBody(request, limit = 20000) {
   } catch {
     return { error: { error: 'Expected a JSON request' }, status: 400 }
   }
+}
+
+// Mirrors a website ticket reply into its linked Discord ticket channel (see worker/bot-tickets.js
+// for the reverse direction). Fire-and-forget: a website reply must always save even if the bot is
+// unreachable or the channel is already gone, so this never throws into addReply's caller.
+export async function relayTicketMessage(env, discordChannelId, { authorId, authorName, staff, body }) {
+  if (!env.DISCORD_GUILD_ID) return
+  const result = await forward(env, `/guilds/${env.DISCORD_GUILD_ID}/tickets/${discordChannelId}/messages`, {
+    method: 'POST', body: { authorId, authorName, staff, body },
+  })
+  if (result.error || !result.payload?.ok) console.error('Ticket message relay to Discord failed:', result.error || result.payload)
 }
 
 export async function botAdminApi(request, env, path, user, access, respond, origin) {

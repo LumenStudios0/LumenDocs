@@ -168,7 +168,7 @@ test('editor leases prevent staff reply collisions for every type without leakin
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM community_replies WHERE ticket_id=?').get(id).n, 0)
     assert.equal((await api(`/community/tickets/${id}/replies`, 'POST', { body: 'Customer reply allowed' }, customer)).status, 200)
     const detail = await (await api(`/community/tickets/${id}`, 'GET', undefined, customer)).json()
-    assert.equal(detail.ticket.estimatedWait.minutes, null)
+    assert.match(detail.ticket.estimatedWait.label, /not guaranteed|Not enough recent data/)
     assert.doesNotMatch(JSON.stringify(detail), /editors|expiresAt|currentStaffId/)
     sqlite.prepare('UPDATE staff_ticket_editors SET expires_at=? WHERE ticket_id=?').run(new Date(Date.now() - 1000).toISOString(), id)
     assert.equal((await api(`/community/tickets/${id}/replies`, 'POST', { body: 'Actual staff response' }, developer)).status, 200)
@@ -227,9 +227,10 @@ test('wait estimates use recent actual first responses by type with sample floor
   }
   const items = (await (await api('/community/tickets', 'GET', undefined, customer)).json()).items
   assert.equal(items.length, 18)
+  // Non-commission types share one pooled estimate; commissions have their own.
   for (const item of items) {
     assert.equal(item.estimatedWait.minutes, 10)
-    assert.match(item.estimatedWait.basis, /3 .*last 30 days.*not a guarantee/)
+    assert.match(item.estimatedWait.basis, item.type === 'commission' ? /across 3 commission tickets/ : /across 15 non-commission tickets/)
   }
   const closed = items[0].id
   sqlite.prepare("UPDATE community_tickets SET status='closed' WHERE id=?").run(closed)
@@ -243,7 +244,8 @@ test('wait estimates use recent actual first responses by type with sample floor
     sqlite.prepare('INSERT INTO community_replies(id,ticket_id,author_id,author_name,staff,body,created_at) VALUES (?,?,?, ?,1,?,?)')
       .run(crypto.randomUUID(), id, support, 'Support', 'Actual reply', new Date(Date.parse(createdAt) + 60000).toISOString())
   }
-  assert.equal((await (await api('/community/tickets', 'GET', undefined, customer)).json()).items.find(item => item.type === 'bug').estimatedWait.label, 'Not enough recent data')
+  // Pooled: 12 earlier non-commission replies at 10 min plus 3 bug replies at 1 min = 123/15, rounded up to 9.
+  assert.equal((await (await api('/community/tickets', 'GET', undefined, customer)).json()).items.find(item => item.type === 'bug').estimatedWait.minutes, 9)
 })
 
 test('migration extends saved staff policies only, preserves custom values and fixes Owner permissions', async t => {
@@ -353,8 +355,10 @@ test('every ticket type needs three recent actual initial staff responses, not c
       if (i < 2) { reply(id, 10); reply(id, 100) } else thirds.push(id)
     }
   }
+  // Ten non-commission first replies pool into one estimate; two commission replies are below the floor.
   const initial = (await (await api('/community/tickets', 'GET', undefined, customer)).json()).items
-  assert.ok(initial.every(item => item.estimatedWait.minutes === null && item.estimatedWait.label === 'Not enough recent data'))
+  assert.ok(initial.filter(item => item.type !== 'commission').every(item => item.estimatedWait.minutes === 10))
+  assert.ok(initial.filter(item => item.type === 'commission').every(item => item.estimatedWait.label === 'Not enough recent data'))
   for (const id of thirds) reply(id, 10)
   const updated = (await (await api('/community/tickets', 'GET', undefined, customer)).json()).items
   assert.ok(updated.every(item => item.estimatedWait.minutes === 10))
