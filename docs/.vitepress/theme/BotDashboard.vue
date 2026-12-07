@@ -13,7 +13,7 @@ type RuleItem = { heading: string; body: string }
 type LinkItem = { label: string; url: string }
 type TierItem = { name: string; price: string; body: string }
 type TicketFormField = { label: string; style: 'short' | 'paragraph'; required: boolean }
-type CategoryItem = { key: string; label: string; emoji: string; description: string; form?: { enabled: boolean; fields: TicketFormField[] } }
+type CategoryItem = { key: string; label: string; emoji: string; description: string; openingMessage?: string; parentCategoryId?: string | null; form?: { enabled: boolean; fields: TicketFormField[] } }
 type RoleItem = { key: string; label: string; emoji: string; questions: string[] }
 
 interface BotConfig {
@@ -330,8 +330,9 @@ onUnmounted(() => { window.removeEventListener('lumen-discord-user', sessionChan
       <section v-else-if="tab === 'tickets'" class="bd-form">
         <label>Panel channel<select v-model="config.tickets.panelChannelId"><option :value="null">— choose —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
         <label>Transcript channel<select v-model="config.tickets.transcriptChannelId"><option :value="null">— choose —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
-        <label>Ticket category (Discord category new ticket channels go under)<select v-model="config.tickets.parentCategoryId"><option :value="null">— same as panel —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
-        <label>Opening message<textarea v-model="config.tickets.openingMessage" rows="3" maxlength="4000" placeholder="Leave blank for the default. Use {user} to mention the person who opened the ticket."></textarea></label>
+        <p class="bd-subtitle">Defaults for every category. A category's own settings below override these.</p>
+        <label>Default ticket category (Discord category new ticket channels go under)<select v-model="config.tickets.parentCategoryId"><option :value="null">— same as panel —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
+        <label>Default opening message<textarea v-model="config.tickets.openingMessage" rows="3" maxlength="4000" placeholder="Leave blank for the built-in message. Use {user} to mention the person who opened the ticket."></textarea></label>
         <fieldset class="bd-roles"><legend>Staff roles (pinged + can view every ticket)</legend>
           <label v-for="r in roles" :key="r.id" class="bd-check"><input type="checkbox" :checked="config.tickets.staffRoleIds.includes(r.id)" @change="toggleStaffRole(r.id)" /> {{ r.name }}</label>
         </fieldset>
@@ -341,6 +342,8 @@ onUnmounted(() => { window.removeEventListener('lumen-discord-user', sessionChan
             <input v-model="cat.label" placeholder="Label" maxlength="40" />
             <input v-model="cat.key" placeholder="key" maxlength="20" class="bd-mini" />
             <textarea v-model="cat.description" placeholder="Description" rows="2" maxlength="150"></textarea>
+            <label>Ticket category for this type<select v-model="cat.parentCategoryId"><option :value="null">— use default —</option><option v-for="c in channels" :key="c.id" :value="c.id">#{{ c.name }}</option></select></label>
+            <label>Opening message for this type<textarea v-model="cat.openingMessage" rows="2" maxlength="4000" placeholder="Leave blank to use the default. Use {user} to mention the opener."></textarea></label>
             <div class="bd-form-block">
               <label class="bd-check"><input type="checkbox" :checked="!!cat.form?.enabled" @change="setCategoryForm(cat, ($event.target as HTMLInputElement).checked)" /> Show a form before this ticket opens</label>
               <template v-if="cat.form?.enabled">
