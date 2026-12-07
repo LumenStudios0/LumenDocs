@@ -72,8 +72,24 @@ export async function relayTicketMessage(env, discordChannelId, { authorId, auth
   if (result.error || !result.payload?.ok) console.error('Ticket message relay to Discord failed:', result.error || result.payload)
 }
 
+// Writes one row per successful dashboard change into the website audit log (action 'bot.change').
+async function recordBotChange(env, user, access, method, sub, status) {
+  if (!env.COMMUNITY_DB) return
+  try {
+    await env.COMMUNITY_DB.prepare(
+      'INSERT INTO website_access_audit(id,actor_id,actor_role,action,target,details,created_at) VALUES (?,?,?,?,?,?,?)',
+    ).bind(crypto.randomUUID(), user.id, access.role, 'bot.change', `${method} ${sub}`, JSON.stringify({ status }), new Date().toISOString()).run()
+  } catch (error) {
+    console.error('Bot dashboard audit write failed:', error)
+  }
+}
+
 export async function botAdminApi(request, env, path, user, access, respond, origin) {
-  const send = (payload, status = 200) => respond(payload, status, origin)
+  const send = async (payload, status = 200) => {
+    // Every successful change from this dashboard is recorded, so the Activity view shows who did what.
+    if (request.method !== 'GET' && status < 400) await recordBotChange(env, user, access, request.method, sub, status)
+    return respond(payload, status, origin)
+  }
   const sub = path.slice('/admin/bot'.length) || '/'
   const guildId = env.DISCORD_GUILD_ID
   const actor = `${user.id}:${access.role}`
@@ -105,7 +121,15 @@ export async function botAdminApi(request, env, path, user, access, respond, ori
     return send(result.payload ?? { error: result.error }, result.status)
   }
 
-  if (['/tickets', '/applications', '/giveaways', '/polls'].includes(sub) && request.method === 'GET') {
+  if (sub === '/activity' && request.method === 'GET') {
+    if (!env.COMMUNITY_DB) return send({ error: 'Activity storage is unavailable' }, 503)
+    const rows = await env.COMMUNITY_DB.prepare(
+      "SELECT actor_id, actor_role, target, details, created_at FROM website_access_audit WHERE action = 'bot.change' ORDER BY created_at DESC LIMIT 100",
+    ).all()
+    return send({ items: rows.results ?? [] })
+  }
+
+  if (['/tickets', '/applications', '/giveaways', '/polls', '/stats'].includes(sub) && request.method === 'GET') {
     const result = await forward(env, `/guilds/${guildId}${sub}`)
     return send(result.payload ?? { error: result.error }, result.status)
   }
@@ -119,6 +143,20 @@ export async function botAdminApi(request, env, path, user, access, respond, ori
       return send({ error: 'channelId must be a Discord channel ID' }, 400)
     }
     const result = await forward(env, `/guilds/${guildId}/post/${postMatch[1]}`, { method: 'POST', body: { channelId: parsed.body.channelId }, actor })
+    return send(result.payload ?? { error: result.error }, result.status)
+  }
+
+  const ticketDelete = sub.match(/^\/tickets\/(\d{5,22})\/delete$/)
+  if (ticketDelete && request.method === 'POST') {
+    // The bot also removes the linked website ticket for dashboard deletes (see server.js).
+    const result = await forward(env, `/guilds/${guildId}/tickets/${ticketDelete[1]}/delete`, {
+      method: 'POST', body: { deleteWebsite: true }, actor,
+    })
+    return send(result.payload ?? { error: result.error }, result.status)
+  }
+
+  if (sub === '/panels/tickets/refresh' && request.method === 'POST') {
+    const result = await forward(env, `/guilds/${guildId}/panels/tickets/refresh`, { method: 'POST', body: {}, actor })
     return send(result.payload ?? { error: result.error }, result.status)
   }
 

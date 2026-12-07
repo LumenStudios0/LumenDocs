@@ -32,6 +32,8 @@ export function adminPermission(path, method) {
   if (/^\/admin\/licenses\/[0-9a-f-]{36}\/revoke$/.test(path) && method === 'POST') return 'licenses.revoke'
   if (/^\/admin\/licenses\/[0-9a-f-]{36}\/(suspend|activate|renew)$/.test(path) && method === 'POST') return 'licenses.status'
   if (/^\/admin\/licenses\/[0-9a-f-]{36}\/ips$/.test(path) && ['POST', 'DELETE'].includes(method)) return 'licenses.ips'
+  // Overview counts and suspicious validation attempts for the bot dashboard's license view.
+  if ((path === '/admin/overview' || path === '/admin/suspicious') && method === 'GET') return 'audit.view'
   return path === '/admin/audit' && method === 'GET' ? 'audit.view' : null
 }
 

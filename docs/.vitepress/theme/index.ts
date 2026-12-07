@@ -19,7 +19,6 @@ import AccountLicenseOverview from './AccountLicenseOverview.vue'
 import AccountSettings from './AccountSettings.vue'
 import AdminDashboard from './AdminDashboard.vue'
 import BotDashboard from './BotDashboard.vue'
-import LumenOps from './LumenOps.vue'
 import PluginDashboard from './PluginDashboard.vue'
 import PluginDashboardsHub from './PluginDashboardsHub.vue'
 import DocsAssistant from './DocsAssistant.vue'
@@ -61,7 +60,6 @@ export default {
     app.component('AccountSettings', AccountSettings)
     app.component('AdminDashboard', AdminDashboard)
     app.component('BotDashboard', BotDashboard)
-    app.component('LumenOps', LumenOps)
     app.component('HomeExperience', HomeExperience)
     app.component('LoginPage', LoginPage)
     app.component('CommunityWorkspace', CommunityWorkspace)

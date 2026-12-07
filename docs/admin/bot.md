@@ -1,6 +1,7 @@
 ---
 title: Discord bot dashboard
-description: Staff-only control panel for the LumenCentral Discord bot.
+description: Staff-only control room for the LumenCentral Discord bot.
+layout: page
 outline: false
 ---
 
