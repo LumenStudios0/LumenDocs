@@ -5,26 +5,15 @@ const staffSidebar = [
     { text: 'Command center', link: '/staff/' },
   ] },
   { text: 'Team', items: [
-    { text: 'Daily', items: [
-      { text: 'Live availability', link: '/staff/?view=availability' },
-      { text: 'Task board', link: '/staff/?view=tasks' },
-    ] },
-    { text: 'Oversight', items: [
-      { text: 'Warnings', link: '/staff/?view=warnings' },
-      { text: 'Onboarding', link: '/staff/?view=onboarding' },
-      { text: 'Practice', link: '/staff/?view=practice' },
-      { text: 'Staff leaderboard', link: '/admin/leaderboard' },
-    ] },
+    { text: 'Warnings', link: '/staff/?view=warnings' },
+    { text: 'Onboarding', link: '/staff/?view=onboarding' },
+    { text: 'Practice', link: '/staff/?view=practice' },
   ] },
   { text: 'Customers', items: [
-    { text: 'Support', items: [
-      { text: 'Ticket queue & updates', link: '/admin/#tickets' },
-      { text: 'Guide feedback', link: '/staff/?view=feedback' },
-    ] },
-    { text: 'Commissions & sales', items: [
-      { text: 'Commissions', link: '/staff/?view=commissions' },
-      { text: 'Grant coupons', link: '/admin/coupons' },
-    ] },
+    { text: 'Ticket queue & updates', link: '/admin/#tickets' },
+    { text: 'Guide feedback', link: '/staff/?view=feedback' },
+    { text: 'Commissions', link: '/staff/?view=commissions' },
+    { text: 'Grant coupons', link: '/admin/coupons' },
   ] },
   { text: 'Store', items: [
     { text: 'Plugins & products', link: '/admin/#products' },
