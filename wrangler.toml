@@ -17,6 +17,9 @@ ALLOWED_ORIGIN = "https://lumenstudio.fyi"
 ALLOWED_ORIGINS = "https://www.lumenstudio.fyi,https://lumenstudios0.github.io"
 DISCORD_CALLBACK_URL = "https://lumen-docs-assistant.lumennetwork0.workers.dev/auth/callback"
 ADMIN_DISCORD_IDS = ""
+# Gladiator's dashboard is shown on LumenHost. Its half of the sign-in key is public; see worker/lumenhost-auth.js.
+LUMENHOST_URL = "https://lumenhost.net"
+LUMENHOST_PUBLIC_KEY = "MCowBQYDK2VwAyEAF1JwXI/M98/SB/grOPWFzfp2sWwnyS9wQ6w6h+loZvE="
 BUILDBYBIT_RESOURCE_IDS = "132519,116897"
 # The Stripe Price ID for the Lumen Aegis monthly subscription (not a secret - a Price ID has no
 # access control on its own). Currently prod_VkMaYUg4rY8AdS / "Lumen Aegis" in the live Stripe account,

@@ -14,6 +14,7 @@ import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js
 import { handleStripeWebhook } from './commission-payments.js'
 import { handleStore } from './store.js'
 import { botAdminApi } from './bot-dashboard.js'
+import { verifyLumenHostToken } from './lumenhost-auth.js'
 import { botTicketSync } from './bot-tickets.js'
 
 const jsonHeaders = {
@@ -1258,7 +1259,8 @@ export default {
 
     if (path.startsWith('/plugin/') || path.startsWith('/plugin-dashboard')) {
       try {
-        return await handlePluginDashboard(request, env, origin, path, { respond, verifyLoginToken })
+        const signIn = (token, settings) => token.startsWith('lh1.') ? verifyLumenHostToken(token, request, path, settings) : verifyLoginToken(token, settings)
+        return await handlePluginDashboard(request, env, origin, path, { respond, verifyLoginToken: signIn })
       } catch (error) {
         console.error('Plugin dashboard request failed:', error instanceof Error ? error.message : 'Unknown error')
         return respond({ error: 'The plugin dashboard is temporarily unavailable.' }, 503, origin)

@@ -501,7 +501,9 @@ export async function linkCodeRoute(request, env, origin, path, deps, pluginId =
     }
     if (!code) return send({ error: 'Could not create a link code. Try again.' }, 503)
     const site = (env.ALLOWED_ORIGIN || 'https://lumenstudio.fyi').replace(/\/$/, '')
-    return send({ code, pollSecret, url: `${site}/account/plugin-dashboards/link?code=${code}${pluginId === 'gladiator' ? '' : `&p=${pluginId}`}`, expiresIn: LINK_CODE_TTL / 1000 }, 201)
+    // Gladiator's dashboard lives on LumenHost; the others stay here.
+    const url = pluginId === 'gladiator' && env.LUMENHOST_URL ? `${env.LUMENHOST_URL}/gladiator/link?code=${code}` : `${site}/account/plugin-dashboards/link?code=${code}${pluginId === 'gladiator' ? '' : `&p=${pluginId}`}`
+    return send({ code, pollSecret, url, expiresIn: LINK_CODE_TTL / 1000 }, 201)
   }
 
   if (path.endsWith('/poll')) {
