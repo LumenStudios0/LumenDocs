@@ -21,7 +21,6 @@ const ALL_PERMS = [
   'players.mute', 'players.ban', 'command.run', 'profiles.view', 'notes.manage', 'analytics.view', 'reports.view', 'reports.manage',
   'perf.view', 'perf.manage', 'banwave.view', 'banwave.manage', 'modules.view', 'modules.edit', 'servers.manage', 'trusted.manage',
 ]
-const BLOCK_NAMES = ['GRASS_BLOCK', 'DIRT', 'STONE', 'SAND', 'WATER', 'GRAVEL', 'COBBLESTONE', 'OAK_LOG', 'OAK_LEAVES']
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min)
 const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)]
@@ -155,22 +154,32 @@ function currentServer() {
 
 // ---- terrain (shared shape with the real /chunks endpoint) ----
 function chunkKey(world: string, cx: number, cz: number) { return `${world}|${cx}|${cz}` }
+// Smooth rolling hills with ponds and trees, 16x16 cells per chunk like the real plugin sends.
+function groundAt(world: string, x: number, z: number) {
+  if (world === 'world_nether') return 40 + Math.round(3 * Math.sin(x / 5) + 2 * Math.cos(z / 4))
+  return 64 + Math.round(2.4 * Math.sin(x / 9) + 1.8 * Math.cos(z / 7) + 0.9 * Math.sin((x + z) / 4.5))
+}
+const pondAt = (x: number, z: number) => Math.sin(x / 23) * Math.cos(z / 19)
+const treeAt = (x: number, z: number) => ((x * 31 + z * 17) % 149 + 149) % 149 === 0
 function genChunk(world: string, cx: number, cz: number) {
-  const seed = chunkKey(world, cx, cz)
-  let h = 2166136261
-  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619) }
-  const noise = (i: number) => { const v = Math.sin((h + i) * 12.9898) * 43758.5453; return v - Math.floor(v) }
-  const m: string[] = world === 'world_nether' ? ['NETHERRACK', 'LAVA', 'GRAVEL'] : BLOCK_NAMES
-  const hArr: number[] = [], cArr: number[] = [], dArr: number[] = []
-  for (let i = 0; i < 64; i++) {
-    const n = noise(i)
-    hArr.push(Math.round(62 + n * 10))
-    const isWater = world !== 'world_nether' && n < 0.12
-    cArr.push(isWater ? m.indexOf('WATER') : Math.floor(n * (m.length - (world === 'world_nether' ? 0 : 1))))
-    dArr.push(isWater ? 1 : 0)
+  const nether = world === 'world_nether'
+  const m: string[] = nether ? ['NETHERRACK', 'LAVA', 'GRAVEL'] : ['GRASS_BLOCK', 'OAK_LEAVES', 'WATER', 'SAND', 'STONE']
+  const hArr: number[] = [], cArr: number[] = [], dArr: number[] = [], chArr: number[] = [], ccArr: number[] = []
+  for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+    const x = cx * 16 + i, z = cz * 16 + j
+    let top = groundAt(world, x, z), kind = 0, depth = 0
+    const pond = pondAt(x, z)
+    if (nether) kind = (x * 7 + z * 13) % 17 === 0 ? 2 : 0
+    else if (pond > 0.72) { kind = 2; top = 63; depth = 2 }
+    else if (pond > 0.6) kind = 3
+    else if (top >= 67 && (x * 7 + z * 3) % 9 === 0) kind = 4
+    hArr.push(top); cArr.push(kind); dArr.push(depth)
+    const tree = !nether && kind === 0 && treeAt(x, z)
+    const leafy = !nether && kind === 0 && [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]
+      .some(([a, b]) => treeAt(x + a, z + b))
+    chArr.push(tree ? top + 6 : leafy ? top + 5 : top); ccArr.push(leafy ? 1 : kind)
   }
-  if (!cArr.every(i => i >= 0)) for (let i = 0; i < cArr.length; i++) if (cArr[i] < 0) cArr[i] = 0
-  return { cx, cz, m, h: hArr, c: cArr, d: dArr }
+  return nether ? { cx, cz, m, h: hArr, c: cArr, d: dArr } : { cx, cz, m, h: hArr, c: cArr, d: dArr, ch: chArr, cc: ccArr }
 }
 function genChunks(world: string, minX: number, maxX: number, minZ: number, maxZ: number) {
   const chunks = []
@@ -178,17 +187,59 @@ function genChunks(world: string, minX: number, maxX: number, minZ: number, maxZ
   return chunks
 }
 
+// A Gladiator 1.7 replay: 30 seconds at 20 frames a second with health, armour, held items,
+// a nearby player, hits with reach, swings, blocks, a command and the flag 22 seconds in.
 function buildIncident(id: string) {
   if (state!.incidents.has(id)) return state!.incidents.get(id)
   const row = state!.incidentRows.find(r => r.id === id) || state!.incidentRows[0]
-  const frames: number[][] = []
-  let x = 0, y = 68, z = 0, yaw = 0
-  for (let t = 0; t <= 6000; t += 200) {
-    x += rand(-0.7, 0.7); z += rand(-0.7, 0.7); yaw = (yaw + rand(-28, 28) + 360) % 360
-    frames.push([t, Math.round(x * 100) / 100, y, Math.round(z * 100) / 100, Math.round(yaw * 10) / 10, 0])
+  const alert = state!.alerts.find(a => a.incidentId === row.id)
+  const world = alert?.world && alert.world !== 'world_nether' ? alert.world : 'world'
+  let ox = Math.round(alert?.x ?? 0), oz = Math.round(alert?.z ?? 0)
+  const route = (bx: number, bz: number) => (t: number) => { const sec = t / 1000; return [bx + sec * 0.9 + Math.sin(sec * 0.5) * 3, bz + Math.sin(sec * 0.3) * 6] }
+  // keep the fight on dry land: slide the start until the whole route (and the circling player) misses the ponds
+  for (let tries = 0; tries < 150; tries++) {
+    const test = route(ox, oz)
+    let dry = true
+    for (let t = 0; t <= 30000 && dry; t += 250) {
+      const [x, z] = test(t)
+      dry = pondAt(x, z) < 0.45
+      for (let a = -4; a <= 4 && dry; a++) for (let b = -4; b <= 4 && dry; b++) dry = !treeAt(Math.round(x) + a, Math.round(z) + b)
+    }
+    if (dry) break
+    ox += 7; oz += 5
   }
-  const events = [[2200, 'hit', 4.1], [3400, 'hit', 2.3], [4800, 'hit', 3.6]]
-  const incident = { ...row, world: 'world', frames, events, ai: row.hasAi ? 'Simulated analysis: consistent snap-aim and hit timing beyond human reaction variance; the pattern matches known Killaura signatures.' : null }
+  const path = route(ox, oz)
+  const frames: number[][] = []
+  for (let i = 0; i < 600; i++) {
+    const t = i * 50
+    const [x, z] = path(t), [nx, nz] = path(t + 50)
+    const jumping = i > 120 && i < 420 && i % 37 < 8
+    const y = groundAt(world, x, z) + 1 + (jumping ? Math.sin((i % 37) / 8 * Math.PI) * 1.25 : 0)
+    const yaw = Math.atan2(-(nx - x), nz - z) * 180 / Math.PI
+    const flags = (jumping ? 0 : 1) | (i > 100 && i < 450 ? 2 : 0) | (i > 470 && i < 520 ? 4 : 0)
+    frames.push([t, +x.toFixed(2), +y.toFixed(2), +z.toFixed(2), +yaw.toFixed(1), +(8 + 6 * Math.sin(t / 900)).toFixed(1), flags, Math.max(4, 20 - Math.floor(i / 60))])
+  }
+  const otherFrames: number[][] = []
+  for (let i = 0; i < 600; i += 2) {
+    const t = i * 50
+    const [x, z] = path(t), a = t / 1400
+    const px = x + Math.cos(a) * 3.2, pz = z + Math.sin(a) * 3.2
+    otherFrames.push([t, +px.toFixed(2), groundAt(world, px, pz) + 1, +pz.toFixed(2), +(Math.atan2(-(x - px), z - pz) * 180 / Math.PI).toFixed(1), 5, 3, 20])
+  }
+  const events: any[] = [[2000, 'cmd', '/spawn', ''], [5200, 'tp', 'command', ''], [7000, 'break', 'oak_log', ''], [7400, 'place', 'cobblestone', ''], [15500, 'hurt', 4.5, 'Steve_PvP'], [22000, 'flag', row.check, row.points]]
+  for (let t = 9000; t < 24000; t += 380) {
+    events.push([t, 'swing', '', ''])
+    if (t % 3 === 0 || t > 21000) events.push([t + 10, 'hit', +(2.6 + Math.random() * (t > 21000 ? 1.4 : 0.4)).toFixed(2), 'Steve_PvP'])
+  }
+  events.sort((a, b) => a[0] - b[0])
+  const tracks = {
+    v: 2, flagAt: 22000,
+    equip: [[0, ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots', 'diamond_sword*', 'shield']],
+      [6800, ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots', 'iron_axe', 'shield']],
+      [8800, ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots', 'diamond_sword*', 'totem_of_undying']]],
+    others: [{ u: 'test-other', n: 'Steve_PvP', frames: otherFrames, equip: [[0, ['netherite_helmet', 'netherite_chestplate', '', 'golden_boots', 'netherite_sword*', '']]], events: Array.from({ length: 20 }, (_, n) => [10000 + n * 700, 'swing', '', '']) }],
+  }
+  const incident = { ...row, world, frames, events, tracks, ai: row.hasAi ? 'Simulated analysis: reach climbs to 3.9 blocks on the last hits while the swing rhythm stays machine-steady; consistent with Killaura plus Reach.' : null }
   state!.incidents.set(id, incident)
   return incident
 }
@@ -248,6 +299,15 @@ export function installTestModeMock(api: string) {
     if (m) return { text: 'Simulated AI: consistent snap-aim and inhuman hit timing; matches known Killaura signatures.' }
     m = p.match(reBase('/incidents/([^/]+)'))
     if (m) return { incident: buildIncident(m[1]) }
+    if (p === `${BASE}/security`) return { security: {
+      pluginScan: { at: Date.now() - 3600000, scanned: 41, findings: [
+        { jar: 'FreeRanks-2.3.jar', plugin: 'FreeRanks', threat: 'Hidden class loader (fractureiser style)', infected: true, action: 'neutralized: 2 injected classes emptied', parts: ['class dev.neko.nekoclient.Client', 'string 85.217.144.130'], backup: 'plugins/Gladiator/quarantine/backups/20261218-1902-FreeRanks-2.3.jar.infected' },
+        { jar: 'ShopGUIPlus-crack.jar', plugin: 'ShopGUIPlus', threat: 'Backdoor (Thicc Industries)', infected: true, action: 'neutralized: backdoor class emptied', parts: ['class com.thiccindustries.debugger.Debugger'], backup: 'plugins/Gladiator/quarantine/backups/20261218-1902-ShopGUIPlus-crack.jar.infected' },
+        { jar: 'AutoRestart.jar', plugin: 'AutoRestart', threat: 'Runs system commands (check it)', infected: false, action: 'reported only', parts: ['Runtime.exec + curl'] },
+      ] },
+      cameraGuard: { enabled: true, sent: 128, loaded: 121, declined: 5, spoofed: 2 },
+      falseFlags: [{ check: 'antispeed', count: 3 }, { check: 'antipacket', count: 2 }, { check: 'antireach', count: 1 }],
+    } }
     if (p === `${BASE}/commands` && method === 'GET') return { commands: s.actions }
     if (p === `${BASE}/commands` && method === 'POST') { logAction(body()); return { ok: true } }
     if (p === `${BASE}/chunks`) {

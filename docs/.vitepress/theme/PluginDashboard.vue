@@ -108,7 +108,7 @@ function enterTestMode() {
   error.value = ''
   servers.value = [testModeServer()]
   serverId.value = TEST_SERVER_ID
-  tab.value = 'Performance'
+  tab.value = brand.id === 'centurion' ? 'Performance' : 'Overview'
   menuOpen.value = false
 }
 function exitTestMode() {
@@ -909,7 +909,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
             <li v-for="item in servers" :key="item.id" role="option" :aria-selected="item.id === serverId" :class="{ sel: item.id === serverId }" @click="pickServer(item.id)">
               <i class="pd-dot" :class="{ on: item.online }" /><span>{{ item.name }}</span><small v-if="item.owner === false">shared</small>
             </li>
-            <li v-if="brand.id === 'centurion' && !testMode" role="option" class="pd-menu-test" @click="enterTestMode">
+            <li v-if="!testMode" role="option" class="pd-menu-test" @click="enterTestMode">
               <i class="pd-dot" /><span>Test mode (simulated)</span><small>no license needed</small>
             </li>
           </ul>
@@ -921,12 +921,12 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
     <p v-if="loading" class="pd-muted">Loading…</p>
     <div v-else-if="!testMode && error && !gladiator" class="pd-card pd-locked">
       <p class="pd-error">{{ error }}</p>
-      <button v-if="brand.id === 'centurion'" class="pd-test-btn" @click="enterTestMode">Try test mode instead</button>
+      <button class="pd-test-btn" @click="enterTestMode">Try test mode instead</button>
     </div>
     <div v-else-if="!testMode && gladiator && !gladiator.owned" class="pd-card pd-locked">
       <h2>{{ brand.name }} license required</h2>
       <p>Link the Discord account that owns a {{ brand.name }} license to open this dashboard.</p>
-      <button v-if="brand.id === 'centurion'" class="pd-test-btn" @click="enterTestMode">Try test mode (no license needed)</button>
+      <button class="pd-test-btn" @click="enterTestMode">Try test mode (no license needed)</button>
     </div>
 
     <template v-else>
@@ -1066,7 +1066,7 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
           </div>
 
           <!-- INCIDENTS -->
-          <div v-if="tab === 'Incidents'" class="pd-split">
+          <div v-if="tab === 'Incidents'" class="pd-incidents">
             <aside class="pd-list">
               <h3>Incident replays</h3>
               <button v-for="item in incidents" :key="item.id" class="pd-row" :class="{ active: incident?.id === item.id }" @click="openIncident(item.id)">
@@ -1271,7 +1271,13 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-ai p, .pd-ai small { flex-basis: 100%; }
 .pd-ghost { background: transparent !important; border: 1px solid var(--vp-c-divider) !important; }
 .pd-replay3d { margin-top: 10px; }
+.pd-incidents { display: grid; gap: 14px; }
+.pd-incidents .pd-list { max-height: 210px; overflow-y: auto; }
+.pd-incidents .pd-list h3 { margin-top: 0; }
 .pd-sec { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.pd-sec > .pd-card:first-child { grid-column: 1 / -1; }
+.pd-sec-row strong { font-size: 15px; }
+.pd-sec-row small { overflow-wrap: anywhere; }
 .pd-sec h3 { margin: 0 0 8px; }
 .pd-sec-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 8px 10px; margin-top: 6px; border-radius: 10px; background: var(--vp-c-bg-soft); }
 .pd-sec-row small { flex-basis: 100%; }

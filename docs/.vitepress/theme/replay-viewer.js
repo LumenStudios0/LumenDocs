@@ -349,7 +349,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
         if (leafy && canopy - top <= 9) {
           for (let y = Math.max(top + 1, canopy - 2); y <= canopy; y++) solid.push([bx, y, bz, canopyName, 1])
           const around = [[bx - 1, bz], [bx + 1, bz], [bx, bz - 1], [bx, bz + 1]].map(([x, z]) => canopyAt.get(`${x},${z}`) ?? -999)
-          if (around.every(value => value <= canopy)) {
+          if (around.every(value => value < canopy)) {
             for (let y = top + 1; y < Math.max(top + 1, canopy - 2); y++) solid.push([bx, y, bz, 'OAK_LOG', 1])
           }
         } else {
@@ -653,11 +653,13 @@ export async function mountReplay(container, { incident, chunks = [] }) {
   let recorder = null
   recordButton.addEventListener('click', () => {
     if (recorder) { recorder.stop(); return }
-    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') { recordButton.textContent = 'Not supported'; return }
+    if (!exportCanvas.captureStream || typeof MediaRecorder === 'undefined') { recordButton.textContent = 'Not supported'; return }
     const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t))
     if (!type) { recordButton.textContent = 'Not supported'; return }
     const parts = []
-    recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 8_000_000 })
+    fixSize(1280, 720)
+    composite()
+    recorder = new MediaRecorder(exportCanvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 8_000_000 })
     recorder.ondataavailable = event => event.data.size && parts.push(event.data)
     recorder.onstop = () => {
       const blob = new Blob(parts, { type })
@@ -667,6 +669,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 4000)
       recorder = null
+      freeSize()
       recordButton.textContent = 'Export video'
       recordButton.classList.remove('on')
     }
@@ -864,6 +867,18 @@ export async function mountReplay(container, { incident, chunks = [] }) {
         <div class="glr-chips">${chip(flags & 2, 'Sprint')}${chip(flags & 4, 'Sneak')}${chip(flags & 1, 'Ground')}${chip(!(flags & 1) && !(flags & 8), 'Air')}${chip(flags & 8, 'Fly')}${chip(flags & 16, 'Glide')}${chip(flags & 32, 'Swim')}${chip(flags & 64, 'Block')}</div>`
     }
     const near = Math.abs(t - flagAt) < 1500
+    if (view) {
+      const [, x, y, z, yaw, pitch, flags, hp] = view.frame
+      const previous = sample(actor.frames, t - 150)
+      state.overlay = {
+        name: actor.name, subject: !!actor.subject, x, y, z, yaw: (((yaw % 360) + 540) % 360) - 180, pitch, flags, hp,
+        speed: view.speed, vertical: previous ? (y - previous[2]) / 0.15 : 0, aim: state.aimTarget, near,
+        items: equipAt(actor.equip, t), hasEquip: actor.equip.length > 0,
+        nearby: actors.map((other, n) => ({ other, n, ov: views[n] })).filter(item => item.n !== focus && item.ov)
+          .map(({ other, ov }) => ({ name: other.name, dist: Math.hypot(ov.frame[1] - x, ov.frame[2] - y, ov.frame[3] - z) })),
+        recent: activity.filter(item => item.t <= t).slice(-4).reverse(),
+      }
+    }
     flash.textContent = `⚑ FLAGGED · ${incident.check || ''}${incident.points != null ? ' · ' + incident.points + ' pts' : ''}`
     flash.classList.toggle('show', near)
     watchTag.textContent = state.focus ? `Watching ${actor.name} · click Nearby to switch` : `Watching ${actor.name}`
@@ -897,8 +912,127 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     renderer.render(scene, camera)
   }
 
+  // ---------------------------------------------------------------- video frames with the HUD burned in
+  const exportCanvas = document.createElement('canvas')
+  function roundBox(g, x, y, w, h, r, fill) { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill() }
+  function drawOverlay(g, w, h) {
+    const s = h / 720
+    const o = state.overlay
+    const font = (size, weight = 500, mono = false) => `${weight} ${size * s}px ${mono ? 'ui-monospace,SFMono-Regular,Menlo,monospace' : 'system-ui,-apple-system,Segoe UI,sans-serif'}`
+    g.textBaseline = 'top'
+    if (o) {
+      // HUD
+      const lines = [
+        `XYZ  ${o.x.toFixed(2)} / ${o.y.toFixed(2)} / ${o.z.toFixed(2)}`,
+        `Yaw  ${o.yaw.toFixed(1)}°   Pitch ${o.pitch.toFixed(1)}°`,
+        `Speed ${o.speed.toFixed(2)} b/s   Up ${o.vertical.toFixed(2)} b/s`,
+        ...(o.hp != null ? [`Health ${Number(o.hp).toFixed(1)} ♥`] : []),
+        ...(o.aim ? [`Looking at ${o.aim.name} · ${o.aim.dist.toFixed(2)} blocks`] : []),
+      ]
+      const boxH = (44 + lines.length * 19 + 30) * s
+      roundBox(g, 16 * s, 16 * s, 330 * s, boxH, 12 * s, 'rgba(5,8,15,0.74)')
+      g.fillStyle = '#fff'; g.font = font(16, 700); g.fillText(o.name, 30 * s, 28 * s)
+      if (o.subject) { const nw = g.measureText(o.name).width; g.fillStyle = '#fca5a5'; g.font = font(14, 600); g.fillText(`· ${incident.check || ''}`, 30 * s + nw + 8 * s, 30 * s) }
+      g.fillStyle = '#cbd5e1'; g.font = font(13, 500, true)
+      lines.forEach((line, n) => g.fillText(line, 30 * s, (54 + n * 19) * s))
+      let cx = 30 * s
+      const cy = (58 + lines.length * 19) * s
+      for (const [on, label] of [[o.flags & 2, 'Sprint'], [o.flags & 4, 'Sneak'], [o.flags & 1, 'Ground'], [!(o.flags & 1) && !(o.flags & 8), 'Air'], [o.flags & 8, 'Fly'], [o.flags & 16, 'Glide'], [o.flags & 32, 'Swim']]) {
+        g.font = font(11, 600)
+        const cw = g.measureText(label).width + 14 * s
+        roundBox(g, cx, cy, cw, 18 * s, 9 * s, on ? '#f97316' : '#1e293b')
+        g.fillStyle = on ? '#111' : '#cbd5e1'; g.fillText(label, cx + 7 * s, cy + 3 * s)
+        cx += cw + 5 * s
+      }
+      // right column: equipment, nearby, activity
+      const px = w - 286 * s
+      let py = 16 * s
+      const panel = (title, rows, draw) => {
+        const ph = (34 + rows * 20) * s
+        roundBox(g, px, py, 270 * s, ph, 12 * s, 'rgba(5,8,15,0.74)')
+        g.fillStyle = '#94a3b8'; g.font = font(11, 700); g.fillText(title.toUpperCase(), px + 14 * s, py + 12 * s)
+        draw(px + 14 * s, py + 32 * s)
+        py += ph + 10 * s
+      }
+      if (o.hasEquip) {
+        panel(`Equipment · ${o.name}`, 6, (x0, y0) => {
+          ['Helmet', 'Chest', 'Legs', 'Boots', 'Main', 'Off hand'].forEach((slot, n) => {
+            const item = o.items[n]
+            roundBox(g, x0, y0 + n * 20 * s, 14 * s, 14 * s, 3 * s, item ? (n < 4 ? armorColor(item) : itemColor(item)) : '#1e293b')
+            g.fillStyle = '#e5e7eb'; g.font = font(12, 500); g.fillText(`${slot}: ${prettyName(item)}`, x0 + 22 * s, y0 + n * 20 * s)
+          })
+        })
+      }
+      if (o.nearby.length) {
+        panel('Nearby players', o.nearby.length, (x0, y0) => o.nearby.forEach((item, n) => {
+          g.fillStyle = '#e5e7eb'; g.font = font(12, 600); g.fillText(item.name, x0, y0 + n * 20 * s)
+          g.fillStyle = '#94a3b8'; g.font = font(12, 500, true); g.textAlign = 'right'; g.fillText(`${item.dist.toFixed(1)} m`, px + 256 * s, y0 + n * 20 * s); g.textAlign = 'left'
+        }))
+      }
+      if (o.recent.length) {
+        panel('Activity', o.recent.length, (x0, y0) => o.recent.forEach((item, n) => {
+          g.fillStyle = '#94a3b8'; g.font = font(11, 500, true); g.fillText(fmtTime(item.t), x0, y0 + n * 20 * s + 1 * s)
+          g.fillStyle = { bad: '#f87171', warn: '#fbbf24', cmd: '#c084fc', info: '#60a5fa' }[item.cls] || '#e5e7eb'
+          g.font = font(12, 500)
+          let text = `${item.icon} ${item.text}`
+          while (g.measureText(text).width > 200 * s && text.length > 4) text = text.slice(0, -2)
+          g.fillText(text, x0 + 46 * s, y0 + n * 20 * s)
+        }))
+      }
+      // flag banner and camera label
+      if (o.near) {
+        g.font = font(15, 800)
+        const label = `⚑ FLAGGED · ${incident.check || ''}${incident.points != null ? ' · ' + incident.points + ' pts' : ''}`
+        const bw = g.measureText(label).width + 32 * s
+        roundBox(g, (w - bw) / 2, 64 * s, bw, 32 * s, 16 * s, 'rgba(220,38,38,0.92)')
+        g.fillStyle = '#fff'; g.fillText(label, (w - bw) / 2 + 16 * s, 72 * s)
+      }
+    }
+    g.font = font(12, 700)
+    const camLabel = `${CAMERA_LABELS[state.cam].toUpperCase()} CAMERA${state.focus ? ' · watching ' + actors[state.focus].name : ''}`
+    const lw = g.measureText(camLabel).width + 24 * s
+    roundBox(g, (w - lw) / 2, 20 * s, lw, 26 * s, 13 * s, 'rgba(5,8,15,0.74)')
+    g.fillStyle = '#fdba74'; g.fillText(camLabel, (w - lw) / 2 + 12 * s, 27 * s)
+    // timeline
+    const by = h - 62 * s
+    roundBox(g, 16 * s, by, w - 32 * s, 46 * s, 12 * s, 'rgba(5,8,15,0.8)')
+    g.fillStyle = '#fff'; g.font = font(14, 700); g.fillText(state.playing || state.capturing ? '▶' : '❚❚', 30 * s, by + 15 * s)
+    g.fillStyle = '#cbd5e1'; g.font = font(13, 500, true); g.fillText(`${fmtTime(state.t)} / ${fmtTime(duration)}`, 54 * s, by + 15 * s)
+    const tx = 200 * s, tw = w - 32 * s - 200 * s - 150 * s
+    if (trackCanvas.width) g.drawImage(trackCanvas, tx, by + 8 * s, tw, 30 * s)
+    g.textAlign = 'right'
+    g.fillText(`${state.speed}x · tick ${Math.floor(state.t / 50)}`, w - 30 * s, by + 15 * s)
+    g.textAlign = 'left'
+    // watermark
+    g.font = font(13, 800); g.fillStyle = 'rgba(255,255,255,0.85)'
+    g.textAlign = 'right'; g.fillText('GLADIATOR', w - 24 * s, by - 40 * s)
+    g.font = font(11, 500); g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillText('lumenstudio.fyi', w - 24 * s, by - 22 * s)
+    g.textAlign = 'left'
+  }
+  function composite() {
+    const w = canvas.width, h = canvas.height
+    if (exportCanvas.width !== w || exportCanvas.height !== h) { exportCanvas.width = w; exportCanvas.height = h }
+    const g = exportCanvas.getContext('2d')
+    g.drawImage(canvas, 0, 0, w, h)
+    drawOverlay(g, w, h)
+    return exportCanvas
+  }
+  function fixSize(width, height) {
+    state.exporting = true
+    renderer.setPixelRatio(1)
+    renderer.setSize(width, height, false)
+    camera.aspect = width / height
+    camera.updateProjectionMatrix()
+  }
+  function freeSize() {
+    state.exporting = false
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    resize()
+  }
+
   // ---------------------------------------------------------------- loop and sizing
   function resize() {
+    if (state.exporting) return
     root.classList.toggle('glr-narrow', root.clientWidth < 760)
     const width = stage.clientWidth, height = stage.clientHeight
     if (!width || !height) return
@@ -922,7 +1056,10 @@ export async function mountReplay(container, { incident, chunks = [] }) {
         if (recorder) recorder.stop()
       }
     }
-    render(dt)
+    if (!state.capturing) {
+      render(dt)
+      if (recorder) composite()
+    }
     raf = requestAnimationFrame(frame)
   }
   raf = requestAnimationFrame(frame)
@@ -938,5 +1075,15 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       root.remove()
     },
     seek,
+    setCam,
+    setSpeed,
+    setFocus(n) { state.focus = n; lastPanelKey = '' },
+    state,
+    flagAt,
+    duration,
+    /** Frame-by-frame capture: beginCapture(w, h), then frame(t, dt) returns a canvas with the HUD burned in. */
+    beginCapture(width = 1280, height = 720) { state.capturing = true; state.playing = false; fixSize(width, height) },
+    frame(t, dt = 1000 / 30) { state.t = Math.max(0, Math.min(duration, t)); render(dt); return composite() },
+    endCapture() { state.capturing = false; freeSize() },
   }
 }
