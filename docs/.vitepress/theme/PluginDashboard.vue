@@ -26,7 +26,7 @@ type Chunk = {
 }
 type Alert = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; incidentId?: string; world?: string; x?: number | null; y?: number | null; z?: number | null }
 type IncidentRow = { id: string; playerUuid: string; player: string; check: string; points: number; detail: string; at: number; hasAi: boolean }
-type Incident = IncidentRow & { world: string; frames: number[][]; events: any[][]; ai: string | null }
+type Incident = IncidentRow & { world: string; frames: number[][]; events: any[][]; ai: string | null; tracks?: any }
 type Trusted = { id: string; name: string; perms: string[]; role?: string; expiresAt?: number | null; lastSeen?: number | null }
 type Action = { id: string; kind: string; payload: any; status: string; result: string; actor: string; at: number }
 
@@ -40,6 +40,7 @@ const TAB_DEFS = [
   { name: 'Profiles', icon: 'profile', perm: 'profiles.view', group: 'main' },
   { name: 'Reports', icon: 'note', perm: 'reports.view', group: 'main' },
   { name: 'Incidents', icon: 'film', perm: 'incidents.view', group: 'main' },
+  { name: 'Security', icon: 'shield', perm: 'alerts.view', group: 'main' },
   { name: 'Alerts', icon: 'alert', perm: 'alerts.view', group: 'main' },
   { name: 'Console', icon: 'terminal', perm: 'actions', group: 'main' },
   { name: 'Link a server', icon: 'link', perm: 'link', group: 'main' },
@@ -132,11 +133,12 @@ async function queueWatched() {
     error.value = ''
   } catch (failure: any) { error.value = failure?.message || 'Could not queue the player.' }
 }
-const tabs = computed(() => testMode.value ? TAB_DEFS.filter(def => !['Follow cam', 'Link a server'].includes(def.name))
+const tabs = computed(() => (testMode.value ? TAB_DEFS.filter(def => !['Follow cam', 'Link a server'].includes(def.name))
   : TAB_DEFS.filter(def => (def.perm === 'perf.view' && brand.id !== 'centurion') ? false : (def.perm === 'any' ? true
   : def.perm === 'link' ? !servers.value.length || can('servers.manage')
   : def.perm === 'actions'
   ? ['command.run', 'inventory.edit', 'players.kick', 'players.message'].some(can) : can(def.perm))))
+  .filter(def => def.name !== 'Security' || brand.id !== 'centurion'))
 const watched = computed(() => players.value.find(player => player.u === watchId.value))
 const worlds = computed(() => [...new Set(players.value.map(player => player.w))])
 const world = ref('')
@@ -232,7 +234,42 @@ async function openIncident(id: string) {
   incident.value = (await accountRequest<{ incident: Incident }>(`${base.value}/incidents/${id}`)).incident
   aiText.value = incident.value.ai || ''
   replayAt.value = 0
-  playing.value = true
+  playing.value = false
+  await mountViewer()
+}
+
+// ---------------------------------------------------------------- 3D replay viewer (replay-viewer.js)
+const replayHost = ref<HTMLElement>()
+let replayViewer: { destroy(): void } | null = null
+let viewerToken = 0
+function closeViewer() { replayViewer?.destroy(); replayViewer = null }
+async function mountViewer() {
+  const token = ++viewerToken
+  closeViewer()
+  const data = incident.value
+  if (!data?.frames?.length) return
+  const xs = data.frames.map(frame => frame[1]), zs = data.frames.map(frame => frame[3])
+  const minCx = Math.floor(Math.min(...xs) / 16) - 3, maxCx = Math.floor(Math.max(...xs) / 16) + 3
+  const minCz = Math.floor(Math.min(...zs) / 16) - 3, maxCz = Math.floor(Math.max(...zs) / 16) + 3
+  if (maxCx - minCx < 30 && maxCz - minCz < 30) await fetchChunks(data.world, minCx, maxCx, minCz, maxCz)
+  const chunks = [...(chunksFor(data.world)?.values() || [])].filter(chunk => chunk.cx >= minCx && chunk.cx <= maxCx && chunk.cz >= minCz && chunk.cz <= maxCz)
+  await nextTick()
+  if (token !== viewerToken || !replayHost.value) return
+  const { mountReplay } = await import('./replay-viewer.js')
+  if (token !== viewerToken || !replayHost.value) return
+  replayViewer = await mountReplay(replayHost.value, { incident: data, chunks })
+  if (token !== viewerToken) closeViewer()
+}
+function markFalseFlag() {
+  if (!incident.value) return
+  runAction({ kind: 'falseflag', player: incident.value.playerUuid, check: incident.value.check },
+    `Mark ${incident.value.player}'s ${incident.value.check} flag as false? Gladiator removes the points and the global logs use it to tune the check.`)
+}
+
+// ---------------------------------------------------------------- security (virus scans, Camera Guard, false flags)
+const security = ref<any>(null)
+async function loadSecurity() {
+  try { security.value = (await accountRequest<{ security: any }>(`${base.value}/security`)).security } catch { security.value = null }
 }
 async function explain() {
   if (!incident.value || aiBusy.value) return
@@ -829,10 +866,13 @@ watch(serverId, () => {
 watch(tab, async value => {
   if (value === 'Alerts') loadAlerts().catch(() => {})
   if (value === 'Incidents') loadIncidents().catch(() => {})
+  if (value !== 'Incidents') closeViewer()
+  if (value === 'Security') loadSecurity()
   if (value === 'Console' || value === 'Players') loadActions()
   if (value === 'Trusted users') loadTrusted().catch(() => {})
   await nextTick()
   if (value === 'Live map') fit()
+  if (value === 'Incidents' && incident.value && !replayViewer) mountViewer()
 })
 onMounted(async () => {
   await loadAll()
@@ -846,7 +886,7 @@ onMounted(async () => {
   raf = requestAnimationFrame(loop)
   setTimeout(fit, 1800)
 })
-onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(raf); if (testMode.value) uninstallTestModeMock() })
+onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(raf); closeViewer(); if (testMode.value) uninstallTestModeMock() })
 </script>
 
 <template>
@@ -1039,19 +1079,48 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
               <template v-if="incident">
                 <h2>{{ incident.player }} — {{ incident.check }}</h2>
                 <p class="pd-muted">{{ incident.detail }}</p>
-                <canvas ref="replayCanvas" class="pd-canvas short" />
-                <div class="pd-controls">
-                  <button @click="playing = !playing">{{ playing ? 'Pause' : 'Play' }}</button>
-                  <input v-model.number="replayAt" type="range" min="0" :max="duration" step="50" @input="playing = false">
-                </div>
-                <p class="pd-mono">{{ replayInfo }}</p>
-                <div v-if="can('ai.use')" class="pd-ai">
-                  <button :disabled="aiBusy" @click="explain">{{ aiText ? 'AI summary' : aiBusy ? 'Analyzing…' : 'Explain with AI' }}</button>
+                <div ref="replayHost" class="pd-replay3d" />
+                <div class="pd-ai">
+                  <button v-if="can('ai.use')" :disabled="aiBusy" @click="explain">{{ aiText ? 'Gladiator AI verdict' : aiBusy ? 'Analyzing…' : 'Ask Gladiator AI' }}</button>
+                  <button v-if="can('players.kick')" class="pd-ghost" @click="markFalseFlag">Mark as false flag</button>
                   <p v-if="aiText">{{ aiText }}</p>
-                  <small v-else class="pd-muted">Short, cached analysis. Counts toward a small daily quota.</small>
+                  <small v-else-if="can('ai.use')" class="pd-muted">Reads the replay's speed, reach, turns and commands. Cached, counts toward a small daily quota.</small>
+                  <small v-if="actionNotice" class="pd-muted">{{ actionNotice }}</small>
                 </div>
               </template>
-              <p v-else class="pd-muted">Select an incident to replay the last seconds before the flag.</p>
+              <p v-else class="pd-muted">Select an incident to watch a 3D replay of the 30 seconds around the flag.</p>
+            </div>
+          </div>
+
+          <!-- SECURITY -->
+          <div v-if="tab === 'Security'" class="pd-sec">
+            <div class="pd-card">
+              <h3>Plugin virus scan</h3>
+              <template v-if="security?.pluginScan">
+                <p class="pd-muted">Scanned {{ security.pluginScan.scanned }} plugins {{ ago(security.pluginScan.at) }}.
+                  {{ security.pluginScan.findings.length ? '' : 'No hidden loaders or backdoors found.' }}</p>
+                <div v-for="item in security.pluginScan.findings" :key="item.jar" class="pd-sec-row" :class="{ bad: item.infected }">
+                  <strong>{{ item.jar }}</strong> <span>{{ item.threat }}</span>
+                  <small>{{ item.action }}</small>
+                  <small v-for="part in item.parts" :key="part" class="pd-mono">{{ part }}</small>
+                  <small v-if="item.backup" class="pd-muted">Infected copy kept at {{ item.backup }}</small>
+                </div>
+              </template>
+              <p v-else class="pd-muted">No scan yet. Gladiator 1.7 scans every plugin on startup; run /gladiator cleanviruses in game any time.</p>
+            </div>
+            <div class="pd-card">
+              <h3>Camera Guard</h3>
+              <template v-if="security?.cameraGuard">
+                <p class="pd-muted">{{ security.cameraGuard.enabled ? 'On' : 'Off' }} · sent {{ security.cameraGuard.sent }} · loaded {{ security.cameraGuard.loaded }}
+                  · declined {{ security.cameraGuard.declined }} · <strong :style="{ color: security.cameraGuard.spoofed ? '#f87171' : '' }">spoofers caught {{ security.cameraGuard.spoofed }}</strong></p>
+              </template>
+              <p v-else class="pd-muted">Turn on camera-guard in config.yml: freecam users get a fully black screen and pack spoofers get caught.</p>
+            </div>
+            <div class="pd-card">
+              <h3>False flags (30 days)</h3>
+              <p class="pd-muted">Every false flag your staff mark is sent to the Gladiator global logs so the checks get tuned.</p>
+              <div v-for="row in security?.falseFlags || []" :key="row.check" class="pd-sec-row"><strong>{{ row.check }}</strong> <span>{{ row.count }}</span></div>
+              <p v-if="!(security?.falseFlags || []).length" class="pd-muted">None marked yet.</p>
             </div>
           </div>
 
@@ -1198,6 +1267,15 @@ onBeforeUnmount(() => { window.clearInterval(pollTimer); cancelAnimationFrame(ra
 .pd-mono { margin: 0; font-family: ui-monospace, monospace; font-size: 12px; color: var(--vp-c-text-2); }
 .pd-ai { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--vp-c-divider); }
 .pd-ai p { margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
+.pd-ai { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pd-ai p, .pd-ai small { flex-basis: 100%; }
+.pd-ghost { background: transparent !important; border: 1px solid var(--vp-c-divider) !important; }
+.pd-replay3d { margin-top: 10px; }
+.pd-sec { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.pd-sec h3 { margin: 0 0 8px; }
+.pd-sec-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 8px 10px; margin-top: 6px; border-radius: 10px; background: var(--vp-c-bg-soft); }
+.pd-sec-row small { flex-basis: 100%; }
+.pd-sec-row.bad { border-left: 3px solid #f87171; }
 .pd-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--vp-c-divider); font-size: 13px; }
 .pd-time { width: 62px; color: var(--vp-c-text-3); font-size: 12px; }
 .pd-check { padding: 1px 8px; border-radius: 6px; background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); font-size: 11px; }

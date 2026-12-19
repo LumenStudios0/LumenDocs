@@ -17,6 +17,9 @@ import {
   syncStatements, buildExtraCommand, permsForTrusted, roleExists, ensureOwnerKey, linkRoute, linkCodeRoute, linkCodeClaimRoute, cleanupExtra,
 } from './plugin-dashboard-extra.js'
 import { centurionRoutes, cleanupCenturion, perfStatements } from './plugin-dashboard-centurion.js'
+import {
+  aiAutoReview, cleanEventsV2, cleanFramesV2, cleanTracks, falseFlagStatements, gladiatorServerRoute, securityStatements, securityView,
+} from './plugin-dashboard-gladiator.js'
 
 export const DASHBOARD_PLUGINS = [
   { id: 'gladiator', name: 'Gladiator', ready: true, blurb: 'Live anti-cheat monitoring, map, follow cam and incident replays.' },
@@ -30,7 +33,7 @@ const PLUGIN_NAMES = Object.fromEntries(DASHBOARD_PLUGINS.map(plugin => [plugin.
 export const ownsDashboard = plugins => [...READY_IDS].some(id => plugins.has(id))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const MAX_SYNC_BYTES = 262144
+const MAX_SYNC_BYTES = 1500000
 const MAX_SERVERS_PER_OWNER = 10
 const ONLINE_MS = 45000
 const FAST_MS = 1000
@@ -47,6 +50,7 @@ const MAX_TRUSTED = 25
 const MAX_CHUNKS_PER_SERVER = 4000
 const COMMAND_KINDS = {
   kick: 'players.kick', message: 'players.message', console: 'command.run', inv_take: 'inventory.edit', inv_give: 'inventory.edit',
+  falseflag: 'players.kick',
 }
 
 const ownershipCache = new Map()
@@ -221,6 +225,14 @@ function cleanInventories(value) {
   return out
 }
 
+async function serverFromToken(request, env, pluginId) {
+  const authorization = request.headers.get('Authorization') || ''
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : ''
+  if (!/^gld_[A-Za-z0-9_-]{40,64}$/.test(token)) return null
+  const server = await env.COMMUNITY_DB.prepare('SELECT * FROM pd_servers WHERE token_hash = ? AND revoked = 0').bind(await sha256Hex(token)).first()
+  return server && server.plugin_id === pluginId ? server : null
+}
+
 export async function pluginSync(request, env, origin, deps, pluginId = 'gladiator') {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (request.method !== 'POST') return send({ error: 'Method not allowed' }, 405)
@@ -262,14 +274,17 @@ export async function pluginSync(request, env, origin, deps, pluginId = 'gladiat
   const incidents = Array.isArray(data.incidents) ? data.incidents.slice(0, 5) : []
   for (const incident of incidents) {
     if (!incident || typeof incident.id !== 'string' || !ID.test(incident.id) || typeof incident.u !== 'string' || !UUID.test(incident.u)) continue
-    const frames = cleanFrames(incident.frames)
+    const v2 = incident.v === 2
+    const frames = v2 ? cleanFramesV2(incident.frames) : cleanFrames(incident.frames)
     if (frames.length < 4) continue
+    const tracks = cleanTracks(incident)
     statements.push(env.COMMUNITY_DB.prepare(
-      `INSERT OR IGNORE INTO pd_incidents(id, server_id, player_uuid, player_name, check_id, points, detail, world, frames_json, events_json, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT OR IGNORE INTO pd_incidents(id, server_id, player_uuid, player_name, check_id, points, detail, world, frames_json, events_json, created_at, tracks_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(incident.id, server.id, incident.u.toLowerCase(), str(incident.n, 16), str(incident.check, 40),
       round(num(incident.points, 0, 1000), 2), str(incident.detail, 240), str(incident.world, 40),
-      JSON.stringify(frames), JSON.stringify(cleanEvents(incident.events)), Math.min(now, num(incident.at, 0, now, now))))
+      JSON.stringify(frames), JSON.stringify(v2 ? cleanEventsV2(incident.events) : cleanEvents(incident.events)),
+      Math.min(now, num(incident.at, 0, now, now)), tracks ? JSON.stringify(tracks) : null))
   }
   const chunks = Array.isArray(data.chunks) ? data.chunks.slice(0, 40) : []
   for (const chunk of chunks) {
@@ -298,6 +313,10 @@ export async function pluginSync(request, env, origin, deps, pluginId = 'gladiat
   statements.push(...moduleStatements(env, server, now, data.modules))
   statements.push(...banwaveStatements(env, server, now, data.banwave))
   statements.push(...checkLogStatements(env, server, now, data.checkLogs))
+  if (pluginId === 'gladiator') {
+    statements.push(...falseFlagStatements(env, server, now, data.falseFlags))
+    statements.push(...securityStatements(env, server, now, data.security))
+  }
   statements.push(...syncStatements(env, server, now, players, info, info.tps == null ? null : round(num(info.tps, 0, 40), 2)))
   if (pluginId === 'centurion') statements.push(...perfStatements(env, server, now, data.perf))
   await env.COMMUNITY_DB.batch(statements)
@@ -309,7 +328,11 @@ export async function pluginSync(request, env, origin, deps, pluginId = 'gladiat
   }
 
   const watching = now - server.view_at < VIEW_WINDOW_MS
+  const ai = pluginId === 'gladiator'
+    ? await aiAutoReview(env, server, now, data.aiAuto === true, deps, incidentFeatures).catch(() => [])
+    : []
   return send({
+    ai,
     ok: true,
     intervalMs: watching ? FAST_MS : SLOW_MS,
     watch: server.watch_until > now && server.watch_uuid ? [server.watch_uuid] : [],
@@ -566,6 +589,7 @@ export async function pluginDashboard(request, env, origin, path, deps) {
         id: incident.id, playerUuid: incident.player_uuid, player: incident.player_name, check: incident.check_id,
         points: incident.points, detail: incident.detail, world: incident.world, at: incident.created_at,
         frames: JSON.parse(incident.frames_json), events: JSON.parse(incident.events_json), ai: incident.ai_text,
+        tracks: incident.tracks_json ? JSON.parse(incident.tracks_json) : null,
       },
     })
   }
@@ -617,6 +641,12 @@ export async function pluginDashboard(request, env, origin, path, deps) {
   if (banwaveRoute) return banwaveRoute
   const centurion = await centurionRoutes({ request, env, auth, row, parts, send, readJson })
   if (centurion) return centurion
+  if (action === 'security') {
+    if (request.method !== 'GET') return send({ error: 'Method not allowed' }, 405)
+    if (!row.perms.has('alerts.view')) return send({ error: 'You do not have permission to view security reports.' }, 403)
+    return send({ security: await securityView(env, row.id) })
+  }
+
   const extra = await serverExtraRoutes({ request, env, auth, row, parts, send })
   if (extra) return extra
 
@@ -637,6 +667,7 @@ function parseCommand(value) {
     const text = str(value.command, 200).trim().replace(/^\/+/, '')
     return text ? { kind, payload: { command: text } } : { error: 'Enter a command.' }
   }
+  if (kind === 'falseflag') return { kind, payload: { player, check: str(value.check, 40) } }
   if (kind === 'inv_take') return { kind, payload: { player, slot: Math.trunc(num(value.slot, 0, 45, -1)) } }
   const material = str(value.material, 40).toUpperCase().replace(/^MINECRAFT:/, '')
   if (!/^[A-Z0-9_]{2,40}$/.test(material)) return { error: 'Enter a valid item name, e.g. DIAMOND_SWORD.' }
@@ -714,6 +745,14 @@ export async function handlePluginDashboard(request, env, origin, path, deps) {
     if (rest.startsWith('/sync')) return pluginSync(request, env, origin, deps, plugin)
     if (rest.startsWith('/link-code/')) return linkCodeRoute(request, env, origin, path, deps, plugin)
     if (rest.startsWith('/link')) return linkRoute(request, env, origin, deps, ownedPluginIds, plugin)
+    if (plugin === 'gladiator' && (rest === '/ai' || rest === '/update' || rest === '/update/download')) {
+      const server = await serverFromToken(request, env, plugin)
+      if (!server) return deps.respond({ error: 'This dashboard token is invalid or was revoked.' }, 401, origin)
+      if (env.ADMIN_READ_LIMITER && !(await env.ADMIN_READ_LIMITER.limit({ key: `pd-tool:${server.id}` })).success) {
+        return deps.respond({ error: 'Slow down and try again in a minute.' }, 429, origin)
+      }
+      return gladiatorServerRoute(request, env, origin, rest, deps, server, ownedPluginIds, incidentFeatures)
+    }
   }
   if (path === '/plugin-dashboard/link-code') return linkCodeClaimRoute(request, env, origin, deps, ownedPluginIds)
   if (path.startsWith('/plugin-dashboard/staff/plugin-logs/')) return staffPluginLogsRoute(request, env, origin, path, deps)
@@ -728,6 +767,8 @@ export async function cleanupPluginDashboard(env) {
   await env.COMMUNITY_DB.batch([
     env.COMMUNITY_DB.prepare('DELETE FROM pd_alerts WHERE created_at < ?').bind(cutoff),
     env.COMMUNITY_DB.prepare('DELETE FROM pd_incidents WHERE created_at < ?').bind(cutoff),
+    env.COMMUNITY_DB.prepare('DELETE FROM pd_false_flags WHERE created_at < ?').bind(Date.now() - 90 * 86400000),
+    env.COMMUNITY_DB.prepare('DELETE FROM pd_security WHERE server_id NOT IN (SELECT id FROM pd_servers)'),
     env.COMMUNITY_DB.prepare('DELETE FROM pd_commands WHERE created_at < ?').bind(cutoff),
     env.COMMUNITY_DB.prepare("DELETE FROM pd_ai_usage WHERE day < date('now', '-3 days')"),
     env.COMMUNITY_DB.prepare("DELETE FROM pd_servers WHERE revoked = 1 AND created_at < ?").bind(cutoff),

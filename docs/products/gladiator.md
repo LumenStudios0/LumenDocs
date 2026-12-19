@@ -43,6 +43,11 @@ Paper and Purpur have their own native Anti-Xray settings. Configure those per w
 | `/gladiator test discord` | Send a test webhook message | `gladiator.test` |
 | `/gladiator test punishment &lt;module&gt; &lt;player&gt; [confirm]` | Apply that module's configured action to a test player | `gladiator.test` |
 | `/gladiator alerts` | Manage personal alert preferences | `gladiator.alerts` |
+| `/gladiator falseflag <player> [check]` | Mark the newest flag as false: points are removed and the global logs use it to tune the check. Staff alerts have a clickable **[False flag]** button | `gladiator.logs.review` |
+| `/gladiator ai <player>` | Ask the Gladiator AI about the player's latest replay (needs the web dashboard linked) | `gladiator.check` |
+| `/gladiator cleanviruses` | Scan every plugin for hidden loaders and backdoors and clean infected ones, with a menu of results | `gladiator.scanplugins` |
+| `/gladiator exploits` | Show which dupe and exploit patches are active and any Paper setting that re-enables a dupe | `gladiator.status` |
+| `/gladiator update` | Download the newest Gladiator for your licence; it installs on the next restart | `gladiator.update` |
 | `/gladiator banwave list` | Show the ban wave queue | `gladiator.banwave` |
 | `/gladiator banwave add <player> [reason]` / `remove <player>` | Queue or unqueue a player | `gladiator.banwave` |
 | `/gladiator banwave run [seconds] [force]` | Ban everyone in the queue now or after a countdown | `gladiator.banwave` |
@@ -187,6 +192,26 @@ The dashboard has its own look: a Gladiator logo header, lightning background, m
 Anti-Xray works in layers. Ores that are buried in rock (no air next to them) are never sent to the player, so an xray client has nothing to show. Ores that are exposed to a cave are revealed only when the player has a clear line of sight to them, within `modules.antixray.reveal-distance` blocks.
 
 **Decoy ores and chests** are fake blocks sent only to each player's screen, buried in solid rock below `decoys.max-y`. The real world never changes and legitimate players cannot see them. A cheater with xray sees them and tunnels toward them. Gladiator counts three kinds of evidence: staring at a hidden decoy through rock, starting to mine one, and breaking one. It also flags players whose recent mining is mostly valuable ore (`ore-ratio`). Evidence has to reach `evidence-threshold` before a flag is raised, so one lucky break never flags an honest miner. Tune the number of decoys with `decoys.ores-per-player` and `decoys.chests-per-player`, or switch them off with `decoys.enabled: false`.
+
+## Gladiator 1.7: replays, Camera Guard, virus cleaner and AI
+
+- **3D web replays.** Every flag saves 30 seconds at 20 frames a second: 22 seconds before the flag and 8 after. Each replay has the flagged player, their armour and held items, hits with reach, swings, damage, blocks broken and placed, command names (never arguments) and teleports, plus up to six players within 24 blocks. Open it from **Incidents** or an alert's **Replay** link.
+  - Four cameras: POV, Follow, Orbit and Free.
+  - Speeds from 0.1x to 4x and tick-by-tick stepping.
+  - Hitboxes, aim line, reach lines and a speed-coloured movement trail.
+  - Activity, Equipment and Nearby panels. Click a nearby player to watch from their eyes.
+  - Export to MP4 or WebM, fullscreen and keyboard shortcuts (press **?** in the viewer to see them).
+- **Clickable staff alerts.** Hover an alert for the full detail. The **[TP]**, **[Check]**, **[Replay]** and **[False flag]** buttons work in one click.
+- **Gladiator AI.** New high-point replays are reviewed automatically and the verdict is posted to staff in game. Turn it off with `dashboard.ai.auto-review: false`. `/gladiator ai <player>` asks by hand.
+- **Camera Guard** (`camera-guard` in `config.yml`, off by default). It sends a tiny resource pack. When freecam is caught, the player's whole screen turns black, wherever their detached camera is. It also catches clients that only pretend to load server packs (pack spoofers).
+- **Plugin virus cleaner** (`plugin-scanner` in `config.yml`). Every plugin jar is scanned on startup for known loaders and backdoors such as fractureiser, the Thicc Industries backdoor and Discord token stealers.
+  - Injected backdoor classes are emptied so the plugin keeps working.
+  - Infections that can't be cut out safely are reported on startup. `/gladiator cleanviruses` quarantines them once you've checked, because security plugins carry the same signatures as text.
+  - The original is always kept in `plugins/Gladiator/quarantine/backups` as a `.infected` file. Restart to finish.
+- **Exploit patches.** These stop donkey, llama and villager menu dupes that keep a menu open after the animal dies, teleports or is far away. `/gladiator exploits` lists every Paper setting that switches a vanilla dupe back on.
+- **Fewer false flags.** The global logs showed that most alerts came from lag bursts and tiny speed overshoots:
+  - Packet bursts now only count when the client is really ahead of real time.
+  - Speed is judged over half a second instead of a single tick.
 
 ## Freecam
 

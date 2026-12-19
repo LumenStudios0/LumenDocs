@@ -1,0 +1,942 @@
+// Gladiator 3D replay viewer.
+//
+// mountReplay(container, { incident, chunks, labels }) builds its own canvas, HUD, timeline and side panels
+// and returns { destroy }. It has no framework dependency, so the dashboard mounts it and a plain HTML page
+// can test it. three.js is loaded from a CDN on first use so the docs bundle stays small. Terrain, players,
+// armour and items are drawn with procedural colours only: no game textures are shipped.
+
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js'
+let threePromise = null
+const loadThree = () => (threePromise ||= import(/* @vite-ignore */ THREE_URL))
+
+const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4]
+const CAMERAS = ['pov', 'follow', 'orbit', 'free']
+const CAMERA_LABELS = { pov: 'POV', follow: 'Follow', orbit: 'Orbit', free: 'Free' }
+const EYE = 1.62
+const SNEAK_EYE = 1.27
+const TERRAIN_RADIUS = 40
+
+// ------------------------------------------------------------------ colours (procedural, no textures)
+const BLOCK_COLORS = {
+  GRASS_BLOCK: '#5d9b3a', DIRT: '#79553a', COARSE_DIRT: '#6e4d34', STONE: '#7d7d7d', SAND: '#dbcf9a', WATER: '#2f5fc9',
+  SNOW: '#f4f8fb', SNOW_BLOCK: '#f4f8fb', GRAVEL: '#857f7b', LAVA: '#e0620d', NETHERRACK: '#6d2c2c', END_STONE: '#dcd9a0',
+  ICE: '#9cc7f2', PACKED_ICE: '#9cc7f2', PODZOL: '#6b4a2b', MYCELIUM: '#6f6275', TERRACOTTA: '#9a5b3f', RED_SAND: '#b8602b',
+  COBBLESTONE: '#777777', BEDROCK: '#333333', DEEPSLATE: '#55555a', OBSIDIAN: '#1b1529', GLASS: '#cfe8f0', CLAY: '#9ea4b0',
+  MUD: '#3d3530', MOSS_BLOCK: '#5a7a2e', CALCITE: '#e0e0dc', TUFF: '#6c6c63', SOUL_SAND: '#53402f', BASALT: '#4a4a4f',
+}
+function blockColor(name = '') {
+  return BLOCK_COLORS[name]
+    || (name.includes('LEAVES') ? '#3c7a2a' : name.includes('LOG') || name.includes('WOOD') ? '#6f5233'
+      : name.includes('PLANKS') ? '#a6834f' : name.includes('WOOL') || name.includes('CONCRETE') ? hueColor(name, 55, 50)
+        : name.includes('SAND') ? '#dbcf9a' : name.includes('DEEPSLATE') ? '#55555a' : name.includes('BRICK') ? '#8c4f3d'
+          : name.includes('STONE') || name.includes('ORE') ? '#7d7d7d' : name.includes('WATER') ? '#2f5fc9'
+            : name.includes('GRASS') || name.includes('FERN') ? '#5d9b3a' : name.includes('TERRACOTTA') ? '#9a5b3f'
+              : name.includes('SNOW') ? '#f4f8fb' : name.includes('ICE') ? '#9cc7f2' : '#6b8e5a')
+}
+function hash(text) {
+  let h = 2166136261
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
+  return h >>> 0
+}
+const hueColor = (text, s, l) => `hsl(${hash(text) % 360} ${s}% ${l}%)`
+const ARMOR_COLORS = {
+  leather: '#8b5a2b', chainmail: '#a7a7a7', iron: '#dcdcdc', golden: '#f2d33c', diamond: '#4ee6e0', netherite: '#4a4246', turtle: '#3fa34d',
+}
+function armorColor(item) {
+  if (!item) return null
+  const prefix = item.replace('*', '').split('_')[0]
+  if (item.startsWith('elytra')) return '#8f8fb3'
+  if (item.startsWith('carved_pumpkin')) return '#d9822b'
+  return ARMOR_COLORS[prefix] || (item.includes('head') || item.includes('skull') ? '#c9c2b0' : '#9a9a9a')
+}
+function itemColor(item) {
+  const name = item.replace('*', '')
+  for (const [prefix, color] of Object.entries({ netherite: '#4a4246', diamond: '#4ee6e0', iron: '#d8d8d8', golden: '#f2d33c',
+    stone: '#8a8a8a', wooden: '#9a7340', ender_pearl: '#1f6f66', totem: '#e8c547', shield: '#8a6a3d', bow: '#8a6a3d',
+    crossbow: '#6f5233', trident: '#4fb3a6', mace: '#7c7c86', golden_apple: '#f2d33c', end_crystal: '#d6a6e8',
+    tnt: '#c0392b', water_bucket: '#3b7bd6', lava_bucket: '#e0620d', fishing_rod: '#8a6a3d' })) {
+    if (name.startsWith(prefix) || name.includes(prefix)) return color
+  }
+  return blockColor(name.toUpperCase())
+}
+const isTool = item => /sword|axe|pickaxe|shovel|hoe|trident|mace|stick|rod|bow/.test(item)
+const prettyName = item => item ? item.replace('*', '').replace(/_/g, ' ') + (item.endsWith('*') ? ' ✦' : '') : 'empty'
+
+// ------------------------------------------------------------------ data helpers
+function lerpAngle(a, b, t) {
+  let d = ((b - a + 540) % 360) - 180
+  return a + d * t
+}
+/** Frame at time t, interpolated: [t, x, y, z, yaw, pitch, flags, hp]. */
+function sample(frames, t) {
+  if (!frames.length) return null
+  if (t <= frames[0][0]) return frames[0]
+  const last = frames[frames.length - 1]
+  if (t >= last[0]) return last
+  let lo = 0, hi = frames.length - 1
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (frames[mid][0] <= t) lo = mid; else hi = mid }
+  const a = frames[lo], b = frames[hi]
+  const k = (t - a[0]) / Math.max(1, b[0] - a[0])
+  return [t, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k,
+    lerpAngle(a[4], b[4], k), a[5] + (b[5] - a[5]) * k, k < 0.5 ? a[6] : b[6], a[7] ?? b[7] ?? null]
+}
+function equipAt(changes, t) {
+  if (!changes?.length) return ['', '', '', '', '', '']
+  let current = changes[0][1]
+  for (const change of changes) { if (change[0] <= t) current = change[1]; else break }
+  return current
+}
+function lookDir(yaw, pitch) {
+  const y = (yaw * Math.PI) / 180, p = (pitch * Math.PI) / 180
+  return [-Math.sin(y) * Math.cos(p), -Math.sin(p), Math.cos(y) * Math.cos(p)]
+}
+const fmtTime = ms => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(1).padStart(4, '0')}`
+const esc = text => String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+
+function eventText(event, subject) {
+  const [, type, a, b] = event
+  switch (type) {
+    case 'hit': return { icon: '⚔', cls: Number(a) > 3.05 ? 'bad' : '', text: `Hit ${/^[A-Z_]+$/.test(String(b)) ? String(b).toLowerCase().replace(/_/g, ' ') : b || 'target'} · ${Number(a).toFixed(2)} blocks` }
+    case 'hurt': return { icon: '♥', cls: 'warn', text: `Took ${a} damage${b ? ' from ' + b : ''}` }
+    case 'break': return { icon: '⛏', cls: '', text: `Broke ${String(a).replace(/_/g, ' ')}${b ? ' at ' + b : ''}` }
+    case 'place': return { icon: '▣', cls: '', text: `Placed ${String(a).replace(/_/g, ' ')}${b ? ' at ' + b : ''}` }
+    case 'cmd': return { icon: '›', cls: 'cmd', text: String(a) }
+    case 'tp': return { icon: '⇢', cls: 'info', text: `Teleported (${String(a).replace(/_/g, ' ')})` }
+    case 'death': return { icon: '☠', cls: 'bad', text: `${subject} died` }
+    case 'flag': return { icon: '⚑', cls: 'bad', text: `Flag ${a}${b !== '' && b != null ? ' · ' + b + ' pts' : ''}` }
+    default: return null
+  }
+}
+
+// ------------------------------------------------------------------ styles (injected once)
+const CSS = `
+.glr{--glr-bg:#0b0f1a;--glr-panel:#111827;--glr-line:#1f2937;--glr-text:#e5e7eb;--glr-muted:#94a3b8;--glr-accent:var(--pd-accent,#f97316);
+  display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:10px;color:var(--glr-text);font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;outline:none}
+.glr.glr-full{position:fixed;inset:0;z-index:9999;background:#05070d;padding:10px}
+@media (max-width:900px){.glr{grid-template-columns:1fr}}
+.glr.glr-narrow{grid-template-columns:1fr}
+.glr-main{display:flex;flex-direction:column;gap:8px;min-width:0}
+.glr-stage{position:relative;height:460px;border-radius:12px;overflow:hidden;background:var(--glr-bg);border:1px solid var(--glr-line)}
+.glr-full .glr-stage{height:calc(100vh - 120px)}
+.glr-stage canvas{display:block;width:100%;height:100%;cursor:grab}
+.glr-stage canvas:active{cursor:grabbing}
+.glr-hud{position:absolute;left:10px;top:10px;padding:8px 10px;border-radius:10px;background:rgba(5,8,15,.72);backdrop-filter:blur(6px);
+  font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;min-width:190px;pointer-events:none}
+.glr-hud b{color:#fff;font-family:system-ui;font-size:13px}
+.glr-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.glr-chip{padding:0 6px;border-radius:99px;background:#1e293b;color:#cbd5e1;font-size:11px}
+.glr-chip.on{background:var(--glr-accent);color:#111}
+.glr-cams{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(5,8,15,.72)}
+.glr-tools{position:absolute;right:10px;bottom:10px;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
+.glr button{font:inherit;color:inherit;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:4px 9px;cursor:pointer}
+.glr button:hover{border-color:var(--glr-accent)}
+.glr button.on{background:var(--glr-accent);border-color:var(--glr-accent);color:#111;font-weight:600}
+.glr-cams button{border:0;background:transparent}
+.glr-flash{position:absolute;right:10px;top:10px;padding:6px 14px;border-radius:99px;background:rgba(220,38,38,.92);
+  color:#fff;font-weight:700;letter-spacing:.02em;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.glr-flash.show{opacity:1}
+.glr-watch{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:99px;background:rgba(5,8,15,.72);font-size:12px}
+.glr-msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--glr-muted);text-align:center;padding:20px}
+.glr-help{position:absolute;inset:0;background:rgba(5,8,15,.9);display:none;place-items:center}
+.glr-help.show{display:grid}
+.glr-help table{border-collapse:collapse;font-size:12px}
+.glr-help td{padding:3px 10px}
+.glr-help kbd{background:#1e293b;border:1px solid #334155;border-bottom-width:2px;border-radius:5px;padding:1px 6px;font:11px ui-monospace,monospace}
+.glr-bar{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:8px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--glr-panel);border:1px solid var(--glr-line)}
+.glr-time{font:12px ui-monospace,monospace;color:var(--glr-muted);white-space:nowrap}
+.glr-track{position:relative;height:30px}
+.glr-track canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.glr-track input{position:absolute;inset:0;width:100%;margin:0;opacity:0;cursor:pointer}
+.glr-bar select{font:inherit;color:inherit;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:3px 6px}
+.glr-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.glr-panel{background:var(--glr-panel);border:1px solid var(--glr-line);border-radius:12px;padding:10px;min-height:0}
+.glr-panel h4{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--glr-muted)}
+.glr-activity{max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.glr-ev{display:grid;grid-template-columns:42px 16px 1fr;gap:4px;align-items:center;padding:3px 4px;border-radius:6px;cursor:pointer;font-size:12px}
+.glr-ev:hover{background:#1e293b}.glr-ev.now{background:#1e293b;outline:1px solid #334155}
+.glr-ev small{color:var(--glr-muted);font-family:ui-monospace,monospace}
+.glr-ev.bad span{color:#f87171}.glr-ev.warn span{color:#fbbf24}.glr-ev.cmd span{color:#c084fc;font-family:ui-monospace,monospace}.glr-ev.info span{color:#60a5fa}
+.glr-equip{display:grid;grid-template-columns:22px 1fr;gap:3px 6px;font-size:12px;align-items:center}
+.glr-sw{width:18px;height:18px;border-radius:5px;border:1px solid #334155}
+.glr-near{display:flex;flex-direction:column;gap:3px}
+.glr-near button{display:flex;justify-content:space-between;text-align:left}
+.glr-muted{color:var(--glr-muted)}
+`
+
+function injectStyles() {
+  if (typeof document === 'undefined' || document.querySelector('style[data-glr]')) return
+  const style = document.createElement('style')
+  style.dataset.glr = ''
+  style.textContent = CSS
+  document.head.appendChild(style)
+}
+
+// ------------------------------------------------------------------ the viewer
+export async function mountReplay(container, { incident, chunks = [] }) {
+  injectStyles()
+  const root = document.createElement('div')
+  root.className = 'glr'
+  root.tabIndex = 0
+  root.innerHTML = `
+    <div class="glr-main">
+      <div class="glr-stage">
+        <canvas></canvas>
+        <div class="glr-hud"></div>
+        <div class="glr-cams">${CAMERAS.map((cam, i) => `<button data-cam="${cam}" title="${CAMERA_LABELS[cam]} camera (${i + 1})">${CAMERA_LABELS[cam]}</button>`).join('')}</div>
+        <div class="glr-tools">
+          <button data-tog="hitboxes" title="Hitboxes (H)">Hitboxes</button>
+          <button data-tog="aim" title="Aim line (G)">Aim line</button>
+          <button data-tog="trail" title="Movement trail (T)">Trail</button>
+          <button data-tog="names" title="Name tags (N)">Names</button>
+          <button data-act="flag" title="Jump to the flag (M)">⚑ Flag</button>
+          <button data-act="record" title="Export video">Export video</button>
+          <button data-act="full" title="Fullscreen (F)">⛶</button>
+          <button data-act="help" title="Shortcuts (?)">?</button>
+        </div>
+        <div class="glr-flash"></div>
+        <div class="glr-watch"></div>
+        <div class="glr-help"><div>
+          <h3 style="margin:0 0 8px">Replay shortcuts</h3>
+          <table>
+            <tr><td><kbd>Space</kbd> <kbd>K</kbd></td><td>Play / pause</td></tr>
+            <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Back / forward 1 second</td></tr>
+            <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>Step one tick</td></tr>
+            <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Slower / faster</td></tr>
+            <tr><td><kbd>1</kbd>–<kbd>4</kbd></td><td>POV, Follow, Orbit, Free camera</td></tr>
+            <tr><td><kbd>W A S D</kbd> <kbd>Q E</kbd></td><td>Move the free camera (Shift = faster)</td></tr>
+            <tr><td>Drag · Wheel</td><td>Look / orbit · Zoom</td></tr>
+            <tr><td><kbd>H</kbd> <kbd>G</kbd> <kbd>T</kbd> <kbd>N</kbd></td><td>Hitboxes, aim line, trail, names</td></tr>
+            <tr><td><kbd>M</kbd> · <kbd>Home</kbd> <kbd>End</kbd></td><td>Jump to flag · start / end</td></tr>
+            <tr><td><kbd>F</kbd> · <kbd>Esc</kbd></td><td>Fullscreen · close this</td></tr>
+          </table>
+        </div></div>
+      </div>
+      <div class="glr-bar">
+        <button data-act="play" title="Play / pause (Space)">▶</button>
+        <span class="glr-time"></span>
+        <div class="glr-track"><canvas></canvas><input type="range" min="0" step="10" value="0" aria-label="Replay time"></div>
+        <select title="Playback speed ([ and ])">${SPEEDS.map(s => `<option value="${s}" ${s === 1 ? 'selected' : ''}>${s}x</option>`).join('')}</select>
+        <span class="glr-time glr-tick"></span>
+      </div>
+    </div>
+    <div class="glr-side">
+      <div class="glr-panel"><h4>Activity</h4><div class="glr-activity"></div></div>
+      <div class="glr-panel"><h4 class="glr-equip-title">Equipment</h4><div class="glr-equip"></div></div>
+      <div class="glr-panel"><h4>Nearby players</h4><div class="glr-near"></div></div>
+    </div>`
+  container.appendChild(root)
+  const $ = selector => root.querySelector(selector)
+  const stage = $('.glr-stage')
+  const canvas = $('.glr-stage canvas')
+  const message = text => { const div = document.createElement('div'); div.className = 'glr-msg'; div.textContent = text; stage.appendChild(div) }
+
+  let THREE
+  try { THREE = await loadThree() } catch {
+    message('The 3D replay could not load (no internet connection to the 3D engine).')
+    return { destroy: () => root.remove() }
+  }
+  let renderer
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }) } catch {
+    message('Your browser has 3D graphics turned off, so the replay cannot be shown.')
+    return { destroy: () => root.remove() }
+  }
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  const disposables = []
+  const keep = item => { disposables.push(item); return item }
+
+  // ---------------------------------------------------------------- data
+  const tracks = incident.tracks || null
+  const subjectFrames = incident.frames || []
+  const duration = subjectFrames.length ? subjectFrames[subjectFrames.length - 1][0] : 0
+  const flagAt = tracks?.flagAt ?? duration
+  const actors = [{
+    id: incident.playerUuid || 'subject', name: incident.player || 'Player', frames: subjectFrames,
+    events: incident.events || [], equip: tracks?.equip || [], subject: true,
+  }, ...(tracks?.others || []).map(other => ({ id: other.u, name: other.n, frames: other.frames, events: other.events || [], equip: other.equip || [] }))]
+
+  const xs = subjectFrames.map(f => f[1]), zs = subjectFrames.map(f => f[3]), ys = subjectFrames.map(f => f[2])
+  const center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...ys), (Math.min(...zs) + Math.max(...zs)) / 2)
+
+  // ---------------------------------------------------------------- scene, sky, light
+  const scene = new THREE.Scene()
+  const horizon = new THREE.Color('#bcdcff')
+  scene.background = horizon
+  scene.fog = new THREE.Fog(horizon, 50, 170)
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 900)
+  scene.add(new THREE.HemisphereLight('#dfefff', '#4a3f35', 1.6))
+  const sun = new THREE.DirectionalLight('#fff4dd', 1.7)
+  sun.position.set(60, 120, 35)
+  scene.add(sun)
+
+  const skyGeometry = keep(new THREE.SphereGeometry(500, 32, 16))
+  const skyMaterial = keep(new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color('#3d7fd9') }, bottom: { value: horizon } },
+    vertexShader: 'varying vec3 vPos; void main(){ vPos = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vPos; void main(){ float h = clamp(vPos.y * 1.6 + 0.1, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, pow(h, 0.8)), 1.0); }',
+  }))
+  const sky = new THREE.Mesh(skyGeometry, skyMaterial)
+  scene.add(sky)
+  const sunDisc = new THREE.Mesh(keep(new THREE.PlaneGeometry(40, 40)), keep(new THREE.MeshBasicMaterial({ color: '#fff7c2', fog: false })))
+  sunDisc.position.set(240, 330, 140)
+  sunDisc.lookAt(0, 0, 0)
+  sky.add(sunDisc)
+
+  // clouds: flat blocky slabs drifting slowly, like the game's
+  const cloudGeometry = keep(new THREE.BoxGeometry(12, 1.2, 8))
+  const cloudMaterial = keep(new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, fog: false }))
+  const clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, 70)
+  const cloudMatrix = new THREE.Matrix4()
+  for (let i = 0; i < 70; i++) {
+    const h = hash('cloud' + i)
+    cloudMatrix.makeScale(1 + (h % 5) * 0.5, 1, 1 + ((h >> 4) % 4) * 0.6)
+    cloudMatrix.setPosition((h % 400) - 200, 0, ((h >> 8) % 400) - 200)
+    clouds.setMatrixAt(i, cloudMatrix)
+  }
+  clouds.position.set(center.x, center.y + 48, center.z)
+  scene.add(clouds)
+
+  // ---------------------------------------------------------------- terrain from the dashboard's map chunks
+  const noise = document.createElement('canvas')
+  noise.width = noise.height = 16
+  const nctx = noise.getContext('2d')
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const v = 200 + (hash(`${x},${y}`) % 56)
+    nctx.fillStyle = `rgb(${v},${v},${v})`
+    nctx.fillRect(x, y, 1, 1)
+  }
+  const blockTexture = keep(new THREE.CanvasTexture(noise))
+  blockTexture.magFilter = THREE.NearestFilter
+  blockTexture.minFilter = THREE.NearestFilter
+  blockTexture.colorSpace = THREE.SRGBColorSpace
+  const cube = keep(new THREE.BoxGeometry(1, 1, 1))
+  const heights = new Map(), canopyAt = new Map()
+  for (const chunk of chunks) {
+    for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+      const key = `${chunk.cx * 16 + i},${chunk.cz * 16 + j}`
+      heights.set(key, chunk.h[j * 16 + i])
+      if (chunk.ch && chunk.ch[j * 16 + i] > chunk.h[j * 16 + i]) canopyAt.set(key, chunk.ch[j * 16 + i])
+    }
+  }
+  const solid = [], water = []
+  let lowest = Infinity
+  for (const chunk of chunks) {
+    for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+      const bx = chunk.cx * 16 + i, bz = chunk.cz * 16 + j
+      if (Math.abs(bx + 0.5 - center.x) > TERRAIN_RADIUS + 20 || Math.abs(bz + 0.5 - center.z) > TERRAIN_RADIUS + 20) continue
+      const index = j * 16 + i
+      const top = chunk.h[index]
+      const name = chunk.m[chunk.c[index]] || 'GRASS_BLOCK'
+      lowest = Math.min(lowest, top)
+      const neighbours = [heights.get(`${bx - 1},${bz}`), heights.get(`${bx + 1},${bz}`), heights.get(`${bx},${bz - 1}`), heights.get(`${bx},${bz + 1}`)]
+      const floor = Math.max(top - 4, Math.min(top, ...neighbours.filter(v => v != null).map(v => v + 1)))
+      if (name.includes('WATER')) {
+        water.push([bx, top, bz])
+        const depth = Math.max(1, Math.min(6, chunk.d?.[index] || 1))
+        solid.push([bx, top - depth, bz, 'SAND', 0.6])
+        continue
+      }
+      for (let y = floor; y <= top; y++) {
+        const below = y < top
+        const material = below ? (name === 'GRASS_BLOCK' || name === 'PODZOL' || name === 'MYCELIUM' ? 'DIRT' : name) : name
+        solid.push([bx, y, bz, material, below ? 0.85 : 1])
+      }
+      const canopy = chunk.ch?.[index]
+      if (canopy != null && canopy > top) {
+        const canopyName = chunk.m[chunk.cc?.[index] ?? chunk.c[index]] || 'OAK_LEAVES'
+        const leafy = canopyName.includes('LEAVES')
+        if (leafy && canopy - top <= 9) {
+          for (let y = Math.max(top + 1, canopy - 2); y <= canopy; y++) solid.push([bx, y, bz, canopyName, 1])
+          const around = [[bx - 1, bz], [bx + 1, bz], [bx, bz - 1], [bx, bz + 1]].map(([x, z]) => canopyAt.get(`${x},${z}`) ?? -999)
+          if (around.every(value => value <= canopy)) {
+            for (let y = top + 1; y < Math.max(top + 1, canopy - 2); y++) solid.push([bx, y, bz, 'OAK_LOG', 1])
+          }
+        } else {
+          for (let y = Math.max(top + 1, canopy - 3); y <= canopy; y++) solid.push([bx, y, bz, canopyName, 0.95])
+        }
+      }
+    }
+  }
+  const color = new THREE.Color()
+  const matrix = new THREE.Matrix4()
+  if (solid.length) {
+    const mesh = new THREE.InstancedMesh(cube, keep(new THREE.MeshLambertMaterial({ map: blockTexture })), solid.length)
+    solid.forEach(([x, y, z, name, shade], n) => {
+      matrix.makeTranslation(x + 0.5, y + 0.5, z + 0.5)
+      mesh.setMatrixAt(n, matrix)
+      const jitter = 0.94 + (hash(`${x},${y},${z}`) % 13) / 100
+      mesh.setColorAt(n, color.set(blockColor(name)).multiplyScalar(shade * jitter))
+    })
+    scene.add(mesh)
+  }
+  if (water.length) {
+    const mesh = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 0.9, 1)),
+      keep(new THREE.MeshLambertMaterial({ color: '#3a6fd8', transparent: true, opacity: 0.62, depthWrite: false })), water.length)
+    water.forEach(([x, y, z], n) => { matrix.makeTranslation(x + 0.5, y + 0.45, z + 0.5); mesh.setMatrixAt(n, matrix) })
+    scene.add(mesh)
+  }
+  if (!solid.length) {
+    // no map data: a clean grid floor under the lowest point of the path
+    const grid = new THREE.GridHelper(200, 200, '#3b4a5f', '#243042')
+    grid.position.set(Math.floor(center.x), center.y - 0.001, Math.floor(center.z))
+    scene.add(grid)
+    const floor = new THREE.Mesh(keep(new THREE.PlaneGeometry(200, 200)), keep(new THREE.MeshLambertMaterial({ color: '#2b3a2b' })))
+    floor.rotation.x = -Math.PI / 2
+    floor.position.set(center.x, center.y - 0.01, center.z)
+    scene.add(floor)
+  }
+
+  // ---------------------------------------------------------------- players
+  const box = (w, h, d, colorHex, material) => {
+    const mesh = new THREE.Mesh(keep(new THREE.BoxGeometry(w, h, d)), material || keep(new THREE.MeshLambertMaterial({ color: colorHex })))
+    return mesh
+  }
+  const limb = (w, h, d, colorHex, pivotY) => {
+    const pivot = new THREE.Group()
+    const mesh = box(w, h, d, colorHex)
+    mesh.position.y = -h / 2
+    pivot.add(mesh)
+    pivot.position.y = pivotY
+    return { pivot, mesh }
+  }
+  function nameSprite(text, sub) {
+    const c = document.createElement('canvas')
+    c.width = 256; c.height = 72
+    const g = c.getContext('2d')
+    g.font = 'bold 30px system-ui,sans-serif'
+    const width = Math.min(250, g.measureText(text).width + 24)
+    g.fillStyle = 'rgba(0,0,0,.55)'
+    g.beginPath(); g.roundRect((256 - width) / 2, 4, width, 40, 8); g.fill()
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'
+    g.fillText(text, 128, 25)
+    if (sub) { g.font = 'bold 22px system-ui,sans-serif'; g.fillStyle = sub.color; g.fillText(sub.text, 128, 60) }
+    const texture = keep(new THREE.CanvasTexture(c))
+    texture.colorSpace = THREE.SRGBColorSpace
+    const sprite = new THREE.Sprite(keep(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true })))
+    sprite.scale.set(1.6, 0.45, 1)
+    sprite.renderOrder = 10
+    return sprite
+  }
+  function buildPlayer(actor) {
+    const group = new THREE.Group()
+    const body = new THREE.Group()
+    group.add(body)
+    const skin = '#d9a37e'
+    const shirt = actor.subject ? '#2f7fd1' : hueColor(actor.name, 45, 42)
+    const pants = actor.subject ? '#2b3a67' : hueColor(actor.name + 'p', 35, 28)
+    const torso = box(0.5, 0.75, 0.25, shirt)
+    torso.position.y = 1.125
+    body.add(torso)
+    const head = new THREE.Group()
+    head.position.y = 1.5
+    const skull = box(0.5, 0.5, 0.5, skin)
+    skull.position.y = 0.25
+    head.add(skull)
+    const hair = box(0.52, 0.14, 0.52, actor.subject ? '#3b2a1e' : hueColor(actor.name + 'h', 30, 22))
+    hair.position.y = 0.46
+    head.add(hair)
+    for (const side of [-1, 1]) {
+      const eye = box(0.08, 0.06, 0.02, '#1d2b53')
+      eye.position.set(side * 0.11, 0.25, 0.255)
+      head.add(eye)
+    }
+    body.add(head)
+    const leftArm = limb(0.25, 0.75, 0.25, skin, 1.5); leftArm.pivot.position.x = 0.375
+    const rightArm = limb(0.25, 0.75, 0.25, skin, 1.5); rightArm.pivot.position.x = -0.375
+    const leftLeg = limb(0.25, 0.75, 0.25, pants, 0.75); leftLeg.pivot.position.x = 0.125
+    const rightLeg = limb(0.25, 0.75, 0.25, pants, 0.75); rightLeg.pivot.position.x = -0.125
+    for (const part of [leftArm, rightArm, leftLeg, rightLeg]) body.add(part.pivot)
+    for (const arm of [leftArm, rightArm]) {
+      const sleeve = box(0.26, 0.3, 0.26, shirt)
+      sleeve.position.y = -0.15
+      arm.pivot.add(sleeve)
+    }
+    // armour overlays, shown when worn
+    const armorMat = () => keep(new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#000000' }))
+    const helmet = box(0.58, 0.32, 0.58, null, armorMat()); helmet.position.y = 0.36; head.add(helmet)
+    const chest = box(0.58, 0.8, 0.33, null, armorMat()); chest.position.y = 1.12; body.add(chest)
+    const pads = [leftArm, rightArm].map(arm => { const pad = box(0.31, 0.36, 0.31, null, chest.material); pad.position.y = -0.17; arm.pivot.add(pad); return pad })
+    const legs = [leftLeg, rightLeg].map(leg => { const piece = box(0.29, 0.45, 0.29, null, armorMat()); piece.position.y = -0.22; leg.pivot.add(piece); return piece })
+    legs[1].material = legs[0].material
+    const boots = [leftLeg, rightLeg].map(leg => { const piece = box(0.3, 0.26, 0.3, null, armorMat()); piece.position.y = -0.62; leg.pivot.add(piece); return piece })
+    boots[1].material = boots[0].material
+    const held = box(0.1, 0.1, 0.1, null, keep(new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#000000' })))
+    held.position.set(0, -0.72, 0.12)
+    rightArm.pivot.add(held)
+    const offhand = box(0.1, 0.1, 0.1, null, keep(new THREE.MeshLambertMaterial({ color: '#ffffff' })))
+    offhand.position.set(0, -0.72, 0.12)
+    leftArm.pivot.add(offhand)
+
+    const hitbox = new THREE.LineSegments(keep(new THREE.EdgesGeometry(keep(new THREE.BoxGeometry(0.6, 1.8, 0.6)))),
+      keep(new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 })))
+    hitbox.position.y = 0.9
+    group.add(hitbox)
+    const tag = nameSprite(actor.name, actor.subject ? { text: incident.check || '', color: '#fca5a5' } : null)
+    tag.position.y = 2.25
+    group.add(tag)
+    const ring = new THREE.Mesh(keep(new THREE.RingGeometry(0.55, 0.75, 40)),
+      keep(new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })))
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 0.03
+    group.add(ring)
+    scene.add(group)
+    return { group, body, head, torso, leftArm, rightArm, leftLeg, rightLeg, helmet, chest, pads, legs, boots, held, offhand, hitbox, tag, ring,
+      swing: 0, phase: 0, last: null, equipKey: '', skinMats: [skull.material, leftArm.mesh.material, rightArm.mesh.material] }
+  }
+  for (const actor of actors) actor.model = buildPlayer(actor)
+
+  function applyEquipment(model, items) {
+    const key = items.join('|')
+    if (key === model.equipKey) return
+    model.equipKey = key
+    const [helmetItem, chestItem, legsItem, bootsItem, mainItem, offItem] = items
+    const wear = (meshes, item) => {
+      const hex = armorColor(item)
+      for (const mesh of meshes) mesh.visible = !!hex
+      if (hex) {
+        meshes[0].material.color.set(hex)
+        meshes[0].material.emissive.set(item.endsWith('*') ? '#3b1a5a' : '#000000')
+      }
+    }
+    wear([model.helmet], helmetItem)
+    wear([model.chest, ...model.pads], chestItem && !chestItem.startsWith('elytra') ? chestItem : '')
+    wear(model.legs, legsItem)
+    wear(model.boots, bootsItem)
+    const hold = (mesh, item) => {
+      mesh.visible = !!item
+      if (!item) return
+      mesh.material.color.set(itemColor(item))
+      if (mesh.material.emissive) mesh.material.emissive.set(item.endsWith('*') ? '#3b1a5a' : '#000000')
+      if (isTool(item)) mesh.scale.set(0.8, 5, 0.8), mesh.rotation.x = Math.PI / 2.6
+      else if (/shield|totem|map|book/.test(item)) mesh.scale.set(3, 3.6, 0.6), mesh.rotation.x = 0
+      else mesh.scale.set(2.4, 2.4, 2.4), mesh.rotation.x = 0
+    }
+    hold(model.held, mainItem)
+    hold(model.offhand, offItem)
+  }
+
+  // ---------------------------------------------------------------- trail, aim line, hit lines
+  const trailPositions = [], trailColors = []
+  for (let i = 1; i < subjectFrames.length; i++) {
+    const a = subjectFrames[i - 1], b = subjectFrames[i]
+    const speed = Math.hypot(b[1] - a[1], b[3] - a[3]) / Math.max(0.02, (b[0] - a[0]) / 1000)
+    color.setHSL(Math.max(0, 0.38 - speed * 0.035), 0.9, 0.55)
+    trailPositions.push(a[1], a[2] + 0.06, a[3], b[1], b[2] + 0.06, b[3])
+    trailColors.push(color.r, color.g, color.b, color.r, color.g, color.b)
+  }
+  const trailGeometry = keep(new THREE.BufferGeometry())
+  trailGeometry.setAttribute('position', new THREE.Float32BufferAttribute(trailPositions, 3))
+  trailGeometry.setAttribute('color', new THREE.Float32BufferAttribute(trailColors, 3))
+  const trail = new THREE.LineSegments(trailGeometry, keep(new THREE.LineBasicMaterial({ vertexColors: true })))
+  scene.add(trail)
+
+  const aimGeometry = keep(new THREE.BufferGeometry())
+  aimGeometry.setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3))
+  const aimMaterial = keep(new THREE.LineBasicMaterial({ color: '#facc15' }))
+  const aimLine = new THREE.Line(aimGeometry, aimMaterial)
+  scene.add(aimLine)
+  const hitGeometry = keep(new THREE.BufferGeometry())
+  hitGeometry.setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3))
+  const hitMaterial = keep(new THREE.LineBasicMaterial({ color: '#ef4444', transparent: true }))
+  const hitLine = new THREE.Line(hitGeometry, hitMaterial)
+  scene.add(hitLine)
+
+  // first-person hand for the POV camera
+  const fpHand = new THREE.Group()
+  const fpArm = box(0.12, 0.12, 0.5, '#d9a37e')
+  fpArm.position.set(0.28, -0.3, -0.45)
+  fpArm.rotation.set(0.2, -0.25, 0)
+  fpHand.add(fpArm)
+  const fpItem = box(0.06, 0.06, 0.06, null, keep(new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#000000' })))
+  fpItem.position.set(0.28, -0.26, -0.72)
+  fpHand.add(fpItem)
+  camera.add(fpHand)
+  scene.add(camera)
+
+  // ---------------------------------------------------------------- state
+  const state = {
+    t: Math.max(0, flagAt - 8000), playing: true, speed: 1, cam: 'follow', focus: 0,
+    hitboxes: true, aim: true, trail: true, names: true,
+    orbit: { yaw: 35, pitch: 25, dist: 7 }, followDist: 4.2,
+    free: { x: center.x, y: center.y + 8, z: center.z - 8, yaw: 0, pitch: 30 }, keys: new Set(),
+  }
+  const hud = $('.glr-hud'), flash = $('.glr-flash'), watchTag = $('.glr-watch')
+  const range = $('.glr-track input'), timeLabel = $('.glr-bar .glr-time'), tickLabel = $('.glr-tick')
+  const playButton = $('[data-act="play"]'), speedSelect = $('.glr-bar select')
+  range.max = String(duration)
+
+  // activity list (subject's events + the main flag)
+  const activity = []
+  for (const event of actors[0].events) {
+    const view = eventText(event, actors[0].name)
+    if (view) activity.push({ t: event[0], ...view })
+  }
+  if (!actors[0].events.some(event => event[1] === 'flag' && Math.abs(event[0] - flagAt) < 1000)) {
+    activity.push({ t: flagAt, icon: '⚑', cls: 'bad', text: `Flag ${incident.check}${incident.points != null ? ' · ' + incident.points + ' pts' : ''}` })
+  }
+  activity.sort((a, b) => a.t - b.t)
+  const swings = actors[0].events.filter(event => event[1] === 'swing').length
+  $('.glr-activity').innerHTML = (activity.length ? activity.map((item, n) =>
+    `<div class="glr-ev ${item.cls}" data-ev="${n}"><small>${fmtTime(item.t)}</small><b>${item.icon}</b><span>${esc(item.text)}</span></div>`).join('')
+    : '<p class="glr-muted">Nothing recorded in this window.</p>') + (swings ? `<p class="glr-muted" style="margin:6px 0 0">${swings} arm swings</p>` : '')
+  root.querySelectorAll('[data-ev]').forEach(row => row.addEventListener('click', () => seek(activity[Number(row.dataset.ev)].t - 1000)))
+
+  // ---------------------------------------------------------------- timeline markers
+  const trackCanvas = $('.glr-track canvas')
+  function drawTrack() {
+    const dpr = window.devicePixelRatio || 1
+    const w = trackCanvas.clientWidth * dpr, h = trackCanvas.clientHeight * dpr
+    if (!w) return
+    if (trackCanvas.width !== w || trackCanvas.height !== h) { trackCanvas.width = w; trackCanvas.height = h }
+    const g = trackCanvas.getContext('2d')
+    g.clearRect(0, 0, w, h)
+    const x = t => (t / Math.max(1, duration)) * w
+    g.fillStyle = '#1e293b'
+    g.beginPath(); g.roundRect(0, h * 0.4, w, h * 0.2, h * 0.1); g.fill()
+    g.fillStyle = 'rgba(239,68,68,.18)'
+    g.fillRect(x(Math.max(0, flagAt - 2000)), 0, x(Math.min(duration, flagAt + 1500)) - x(Math.max(0, flagAt - 2000)), h)
+    for (const event of actors[0].events) {
+      const colour = { hit: Number(event[2]) > 3.05 ? '#f87171' : '#e2e8f0', hurt: '#fbbf24', cmd: '#c084fc', break: '#a16207',
+        place: '#a16207', tp: '#60a5fa', death: '#000', flag: '#ef4444' }[event[1]]
+      if (!colour) continue
+      g.fillStyle = colour
+      const tall = event[1] === 'flag' || event[1] === 'cmd' || event[1] === 'tp'
+      g.fillRect(x(event[0]) - dpr, tall ? h * 0.1 : h * 0.28, 2 * dpr, tall ? h * 0.8 : h * 0.44)
+    }
+    g.fillStyle = '#ef4444'
+    g.beginPath(); g.moveTo(x(flagAt), 0); g.lineTo(x(flagAt) + 5 * dpr, 0); g.lineTo(x(flagAt), 7 * dpr); g.fill()
+    g.fillRect(x(flagAt) - dpr, 0, 2 * dpr, h)
+    g.fillStyle = '#fff'
+    g.fillRect(x(state.t) - 1.5 * dpr, 0, 3 * dpr, h)
+  }
+
+  // ---------------------------------------------------------------- controls
+  function seek(t) { state.t = Math.max(0, Math.min(duration, t)) }
+  function setCam(cam) {
+    if (cam === 'free' && state.cam !== 'free') {
+      state.free = { x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: state.lastYaw ?? 0, pitch: state.lastPitch ?? 20 }
+    }
+    state.cam = cam
+    root.querySelectorAll('[data-cam]').forEach(button => button.classList.toggle('on', button.dataset.cam === cam))
+  }
+  function toggle(name) {
+    state[name] = !state[name]
+    root.querySelectorAll(`[data-tog="${name}"]`).forEach(button => button.classList.toggle('on', state[name]))
+  }
+  function setSpeed(speed) { state.speed = speed; speedSelect.value = String(speed) }
+  function togglePlay() {
+    if (!state.playing && state.t >= duration) state.t = 0
+    state.playing = !state.playing
+  }
+  root.querySelectorAll('[data-cam]').forEach(button => button.addEventListener('click', () => setCam(button.dataset.cam)))
+  root.querySelectorAll('[data-tog]').forEach(button => { button.classList.toggle('on', state[button.dataset.tog]); button.addEventListener('click', () => toggle(button.dataset.tog)) })
+  playButton.addEventListener('click', togglePlay)
+  speedSelect.addEventListener('change', () => setSpeed(Number(speedSelect.value)))
+  range.addEventListener('input', () => { state.playing = false; seek(Number(range.value)) })
+  $('[data-act="flag"]').addEventListener('click', () => seek(flagAt - 2000))
+  const help = $('.glr-help')
+  $('[data-act="help"]').addEventListener('click', () => help.classList.toggle('show'))
+  help.addEventListener('click', () => help.classList.remove('show'))
+  const fullButton = $('[data-act="full"]')
+  function toggleFull() {
+    if (root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => root.classList.toggle('glr-full'))
+    else if (document.fullscreenElement) document.exitFullscreen()
+    else root.classList.toggle('glr-full')
+  }
+  fullButton.addEventListener('click', toggleFull)
+  const onFullChange = () => root.classList.toggle('glr-full', document.fullscreenElement === root)
+  document.addEventListener('fullscreenchange', onFullChange)
+
+  // export the replay from the current time to the end, at the chosen speed
+  const recordButton = $('[data-act="record"]')
+  let recorder = null
+  recordButton.addEventListener('click', () => {
+    if (recorder) { recorder.stop(); return }
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') { recordButton.textContent = 'Not supported'; return }
+    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t))
+    if (!type) { recordButton.textContent = 'Not supported'; return }
+    const parts = []
+    recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 8_000_000 })
+    recorder.ondataavailable = event => event.data.size && parts.push(event.data)
+    recorder.onstop = () => {
+      const blob = new Blob(parts, { type })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = `gladiator-replay-${actors[0].name}-${incident.check || 'flag'}.${type.includes('mp4') ? 'mp4' : 'webm'}`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 4000)
+      recorder = null
+      recordButton.textContent = 'Export video'
+      recordButton.classList.remove('on')
+    }
+    if (state.t >= duration - 100) state.t = 0
+    state.playing = true
+    recorder.start(250)
+    recordButton.textContent = '■ Stop recording'
+    recordButton.classList.add('on')
+  })
+
+  // mouse: drag to orbit / look, wheel to zoom
+  let drag = null
+  canvas.addEventListener('pointerdown', event => { drag = { x: event.clientX, y: event.clientY }; canvas.setPointerCapture(event.pointerId); root.focus({ preventScroll: true }) })
+  canvas.addEventListener('pointerup', () => { drag = null })
+  canvas.addEventListener('pointermove', event => {
+    if (!drag) return
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y
+    drag = { x: event.clientX, y: event.clientY }
+    if (state.cam === 'free') { state.free.yaw += dx * 0.3; state.free.pitch = Math.max(-89, Math.min(89, state.free.pitch + dy * 0.3)) }
+    else {
+      if (state.cam !== 'orbit') setCam('orbit')
+      state.orbit.yaw += dx * 0.4
+      state.orbit.pitch = Math.max(-10, Math.min(85, state.orbit.pitch + dy * 0.3))
+    }
+  })
+  canvas.addEventListener('wheel', event => {
+    event.preventDefault()
+    const factor = Math.exp(event.deltaY * 0.0012)
+    if (state.cam === 'orbit') state.orbit.dist = Math.max(1.5, Math.min(60, state.orbit.dist * factor))
+    else if (state.cam === 'follow') state.followDist = Math.max(1.5, Math.min(30, state.followDist * factor))
+    else if (state.cam === 'pov') camera.fov = Math.max(20, Math.min(100, camera.fov * factor)), camera.updateProjectionMatrix()
+  }, { passive: false })
+
+  const onKey = event => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return
+    const key = event.key.toLowerCase()
+    if (event.type === 'keyup') { state.keys.delete(key); return }
+    if (state.cam === 'free' && ['w', 'a', 's', 'd', 'q', 'e', 'shift'].includes(key)) { state.keys.add(key); event.preventDefault(); return }
+    const actions = {
+      ' ': togglePlay, k: togglePlay, arrowleft: () => seek(state.t - 1000), arrowright: () => seek(state.t + 1000),
+      ',': () => { state.playing = false; seek(Math.round(state.t / 50) * 50 - 50) }, '.': () => { state.playing = false; seek(Math.round(state.t / 50) * 50 + 50) },
+      '[': () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(state.speed) - 1)]), ']': () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(state.speed) + 1)]),
+      1: () => setCam('pov'), 2: () => setCam('follow'), 3: () => setCam('orbit'), 4: () => setCam('free'),
+      h: () => toggle('hitboxes'), g: () => toggle('aim'), t: () => toggle('trail'), n: () => toggle('names'),
+      m: () => seek(flagAt - 2000), home: () => seek(0), end: () => seek(duration), f: toggleFull,
+      '?': () => help.classList.toggle('show'), escape: () => help.classList.remove('show'),
+    }
+    const action = actions[key]
+    if (action) { event.preventDefault(); action() }
+  }
+  root.addEventListener('keydown', onKey)
+  root.addEventListener('keyup', onKey)
+  setCam(state.cam)
+
+  // ---------------------------------------------------------------- per-frame update
+  const v = new THREE.Vector3()
+  const lookAt = new THREE.Vector3()
+  let lastPanelKey = ''
+  function updateActor(actor, t, dt) {
+    const model = actor.model
+    const frame = sample(actor.frames, t)
+    const present = frame && t >= actor.frames[0][0] - 100 && t <= actor.frames[actor.frames.length - 1][0] + 100
+    model.group.visible = !!present
+    if (!present) return null
+    const [, x, y, z, yaw, pitch, flags] = frame
+    const sneaking = (flags & 4) !== 0, gliding = (flags & 16) !== 0, swimming = (flags & 32) !== 0
+    model.group.position.set(x, y, z)
+    model.body.rotation.y = (-yaw * Math.PI) / 180
+    model.head.rotation.x = (Math.max(-90, Math.min(90, pitch)) * Math.PI) / 180
+    model.body.rotation.x = gliding || swimming ? Math.PI / 2.2 : 0
+    model.body.position.y = gliding || swimming ? 0.9 : 0
+    model.torso.rotation.x = sneaking ? 0.45 : 0
+    model.body.position.z = 0
+    model.group.scale.y = 1
+    model.head.position.y = sneaking ? 1.36 : 1.5
+    const previous = sample(actor.frames, t - 150)
+    const speed = previous ? Math.hypot(x - previous[1], z - previous[3]) / 0.15 : 0
+    model.phase += speed * dt * 0.0042
+    const amplitude = Math.min(1, speed / 5.6) * 0.95
+    model.leftLeg.pivot.rotation.x = Math.sin(model.phase * 2.4) * amplitude
+    model.rightLeg.pivot.rotation.x = -Math.sin(model.phase * 2.4) * amplitude
+    model.leftArm.pivot.rotation.x = -Math.sin(model.phase * 2.4) * amplitude * 0.8
+    const swing = actor.events.findLast?.(event => (event[1] === 'swing' || event[1] === 'hit') && event[0] <= t && t - event[0] < 300)
+    const progress = swing ? (t - swing[0]) / 300 : 1
+    model.rightArm.pivot.rotation.x = swing ? -Math.sin(progress * Math.PI) * 1.7 - 0.3 : Math.sin(model.phase * 2.4) * amplitude * 0.8
+    const hurt = actor.events.findLast?.(event => event[1] === 'hurt' && event[0] <= t && t - event[0] < 350)
+    for (const material of model.skinMats) material.emissive?.set(hurt ? '#7f1d1d' : '#000000')
+    applyEquipment(model, equipAt(actor.equip, t))
+    model.hitbox.visible = state.hitboxes
+    model.hitbox.scale.y = sneaking ? 1.5 / 1.8 : gliding || swimming ? 0.6 / 1.8 : 1
+    model.hitbox.position.y = 0.9 * model.hitbox.scale.y
+    model.tag.visible = state.names
+    const near = actor.subject && Math.abs(t - flagAt) < 1500
+    model.hitbox.material.color.set(near ? '#ef4444' : actor.subject ? '#ffffff' : '#93c5fd')
+    model.ring.material.opacity = near ? 0.45 + Math.sin(t / 90) * 0.35 : 0
+    return { frame, speed, sneaking, gliding, swimming, eye: y + (sneaking ? SNEAK_EYE : gliding || swimming ? 0.4 : EYE) }
+  }
+
+  function render(dt) {
+    const t = state.t
+    const views = actors.map(actor => updateActor(actor, t, dt))
+    const focus = actors[state.focus] && views[state.focus] ? state.focus : 0
+    const view = views[focus]
+    const actor = actors[focus]
+    trail.visible = state.trail
+
+    // aim line and the reach line on hits
+    if (view) {
+      const [, x, , z, yaw, pitch] = view.frame
+      const dir = lookDir(yaw, pitch)
+      let length = 6, target = null
+      for (let n = 0; n < views.length; n++) {
+        if (n === focus || !views[n]) continue
+        const [, ox, oy, oz] = views[n].frame
+        for (let s = 0.2; s <= 6; s += 0.1) {
+          const px = x + dir[0] * s, py = view.eye + dir[1] * s, pz = z + dir[2] * s
+          if (Math.abs(px - ox) < 0.3 && Math.abs(pz - oz) < 0.3 && py > oy && py < oy + 1.8) { if (s < length) { length = s; target = n } break }
+        }
+      }
+      const pos = aimGeometry.attributes.position
+      pos.setXYZ(0, x + dir[0] * 0.3, view.eye + dir[1] * 0.3, z + dir[2] * 0.3)
+      pos.setXYZ(1, x + dir[0] * length, view.eye + dir[1] * length, z + dir[2] * length)
+      pos.needsUpdate = true
+      aimMaterial.color.set(target != null ? '#ef4444' : '#facc15')
+      aimLine.visible = state.aim && state.cam !== 'pov'
+      state.aimTarget = target != null ? { name: actors[target].name, dist: length } : null
+      const hit = actor.events.findLast?.(event => event[1] === 'hit' && event[0] <= t && t - event[0] < 700)
+      const victim = hit && actors.findIndex(other => other.name === hit[3])
+      if (hit && victim > -1 && views[victim]) {
+        const [, vx, vy, vz] = views[victim].frame
+        const hp = hitGeometry.attributes.position
+        hp.setXYZ(0, x, view.eye, z); hp.setXYZ(1, vx, vy + 1.1, vz); hp.needsUpdate = true
+        hitMaterial.color.set(Number(hit[2]) > 3.05 ? '#ef4444' : '#e2e8f0')
+        hitMaterial.opacity = 1 - (t - hit[0]) / 700
+        hitLine.visible = true
+      } else hitLine.visible = false
+    }
+
+    // camera
+    actor.model.group.visible = actor.model.group.visible && state.cam !== 'pov'
+    fpHand.visible = state.cam === 'pov' && !!view
+    if (view) {
+      const [, x, y, z, yaw, pitch] = view.frame
+      state.lastYaw = yaw; state.lastPitch = pitch
+      if (state.cam === 'pov') {
+        const dir = lookDir(yaw, pitch)
+        camera.position.set(x, view.eye, z)
+        camera.lookAt(x + dir[0], view.eye + dir[1], z + dir[2])
+        const main = equipAt(actor.equip, t)[4]
+        fpItem.visible = !!main
+        if (main) { fpItem.material.color.set(itemColor(main)); fpItem.scale.setScalar(isTool(main) ? 1.4 : 2.2) }
+        const swinging = actor.events.findLast?.(event => (event[1] === 'swing' || event[1] === 'hit') && event[0] <= t && t - event[0] < 300)
+        fpHand.rotation.x = swinging ? -Math.sin(((t - swinging[0]) / 300) * Math.PI) * 0.6 : 0
+      } else if (state.cam === 'follow') {
+        const behind = lookDir(yaw, Math.max(-10, Math.min(45, pitch * 0.5 + 12)))
+        v.set(x - behind[0] * state.followDist, view.eye - behind[1] * state.followDist + 0.4, z - behind[2] * state.followDist)
+        camera.position.lerp(v, Math.min(1, dt * 0.012))
+        if (camera.position.distanceTo(v) > 12) camera.position.copy(v)
+        camera.lookAt(lookAt.set(x, view.eye - 0.2, z))
+      } else if (state.cam === 'orbit') {
+        const yawR = (state.orbit.yaw * Math.PI) / 180, pitchR = (state.orbit.pitch * Math.PI) / 180
+        camera.position.set(x + Math.sin(yawR) * Math.cos(pitchR) * state.orbit.dist, y + 1 + Math.sin(pitchR) * state.orbit.dist,
+          z + Math.cos(yawR) * Math.cos(pitchR) * state.orbit.dist)
+        camera.lookAt(lookAt.set(x, y + 1, z))
+      }
+    }
+    if (state.cam === 'free') {
+      const f = state.free
+      const move = (state.keys.has('shift') ? 22 : 8) * dt / 1000
+      const dir = lookDir(f.yaw, f.pitch)
+      const right = [Math.cos((f.yaw * Math.PI) / 180), 0, Math.sin((f.yaw * Math.PI) / 180)]
+      if (state.keys.has('w')) { f.x += dir[0] * move; f.y += dir[1] * move; f.z += dir[2] * move }
+      if (state.keys.has('s')) { f.x -= dir[0] * move; f.y -= dir[1] * move; f.z -= dir[2] * move }
+      if (state.keys.has('d')) { f.x -= right[0] * move; f.z -= right[2] * move }
+      if (state.keys.has('a')) { f.x += right[0] * move; f.z += right[2] * move }
+      if (state.keys.has('e')) f.y += move
+      if (state.keys.has('q')) f.y -= move
+      camera.position.set(f.x, f.y, f.z)
+      camera.lookAt(f.x + dir[0], f.y + dir[1], f.z + dir[2])
+    }
+    sky.position.copy(camera.position)
+    clouds.position.x = center.x + ((performance.now() / 1000) * 0.6) % 400
+
+    // HUD and panels
+    if (view) {
+      const [, x, y, z, yaw, pitch, flags, hp] = view.frame
+      const vertical = (() => { const p = sample(actor.frames, t - 150); return p ? (y - p[2]) / 0.15 : 0 })()
+      const chip = (on, text) => `<span class="glr-chip ${on ? 'on' : ''}">${text}</span>`
+      hud.innerHTML = `<b>${esc(actor.name)}</b>${actor.subject ? ` <span style="color:#fca5a5">· ${esc(incident.check || '')}</span>` : ''}<br>
+        XYZ ${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}<br>
+        Yaw ${(((yaw % 360) + 540) % 360 - 180).toFixed(1)}°  Pitch ${pitch.toFixed(1)}°<br>
+        Speed ${view.speed.toFixed(2)} b/s  ·  Up ${vertical.toFixed(2)} b/s<br>
+        ${hp != null ? `Health ${Number(hp).toFixed(1)} ♥<br>` : ''}
+        ${state.aimTarget ? `Looking at ${esc(state.aimTarget.name)} · ${state.aimTarget.dist.toFixed(2)} blocks<br>` : ''}
+        <div class="glr-chips">${chip(flags & 2, 'Sprint')}${chip(flags & 4, 'Sneak')}${chip(flags & 1, 'Ground')}${chip(!(flags & 1) && !(flags & 8), 'Air')}${chip(flags & 8, 'Fly')}${chip(flags & 16, 'Glide')}${chip(flags & 32, 'Swim')}${chip(flags & 64, 'Block')}</div>`
+    }
+    const near = Math.abs(t - flagAt) < 1500
+    flash.textContent = `⚑ FLAGGED · ${incident.check || ''}${incident.points != null ? ' · ' + incident.points + ' pts' : ''}`
+    flash.classList.toggle('show', near)
+    watchTag.textContent = state.focus ? `Watching ${actor.name} · click Nearby to switch` : `Watching ${actor.name}`
+    timeLabel.textContent = `${fmtTime(t)} / ${fmtTime(duration)}`
+    tickLabel.textContent = `tick ${Math.floor(t / 50)}`
+    playButton.textContent = state.playing ? '❚❚' : '▶'
+    range.value = String(t)
+
+    const items = equipAt(actor.equip, t)
+    const panelKey = `${focus}|${items.join('|')}|${Math.floor(t / 250)}`
+    if (panelKey !== lastPanelKey) {
+      lastPanelKey = panelKey
+      $('.glr-equip-title').textContent = `Equipment · ${actor.name}`
+      const slots = ['Helmet', 'Chest', 'Legs', 'Boots', 'Main hand', 'Off hand']
+      $('.glr-equip').innerHTML = actor.equip.length ? slots.map((slot, n) => {
+        const item = items[n]
+        const hex = item ? (n < 4 ? armorColor(item) : itemColor(item)) : 'transparent'
+        return `<span class="glr-sw" style="background:${hex}" title="${slot}"></span><span>${slot}: <b>${esc(prettyName(item))}</b></span>`
+      }).join('') : '<p class="glr-muted" style="grid-column:1/-1;margin:0">Recorded by Gladiator 1.7 and newer.</p>'
+      const nearby = actors.map((other, n) => ({ other, n, view: views[n] })).filter(item => item.n !== focus && item.view)
+      $('.glr-near').innerHTML = (focus ? `<button data-focus="0"><span>↩ Back to ${esc(actors[0].name)}</span></button>` : '') + (nearby.length
+        ? nearby.map(({ other, n, view: ov }) => {
+          const distance = view ? Math.hypot(ov.frame[1] - view.frame[1], ov.frame[2] - view.frame[2], ov.frame[3] - view.frame[3]) : 0
+          return `<button data-focus="${n}" title="Watch from ${esc(other.name)}"><span>${esc(other.name)}</span><small class="glr-muted">${distance.toFixed(1)} m</small></button>`
+        }).join('')
+        : `<p class="glr-muted" style="margin:0">${tracks ? 'Nobody within 24 blocks.' : 'Recorded by Gladiator 1.7 and newer.'}</p>`)
+      root.querySelectorAll('[data-focus]').forEach(button => button.addEventListener('click', () => { state.focus = Number(button.dataset.focus); lastPanelKey = '' }))
+      root.querySelectorAll('.glr-ev').forEach((row, n) => row.classList.toggle('now', Math.abs(activity[n].t - t) < 400))
+    }
+    drawTrack()
+    renderer.render(scene, camera)
+  }
+
+  // ---------------------------------------------------------------- loop and sizing
+  function resize() {
+    root.classList.toggle('glr-narrow', root.clientWidth < 760)
+    const width = stage.clientWidth, height = stage.clientHeight
+    if (!width || !height) return
+    renderer.setSize(width, height, false)
+    camera.aspect = width / height
+    camera.updateProjectionMatrix()
+  }
+  const observer = new ResizeObserver(resize)
+  observer.observe(stage)
+  observer.observe(root)
+  resize()
+  let raf = 0, last = performance.now()
+  const frame = now => {
+    const dt = Math.min(100, now - last)
+    last = now
+    if (state.playing) {
+      state.t += dt * state.speed
+      if (state.t >= duration) {
+        state.t = duration
+        state.playing = false
+        if (recorder) recorder.stop()
+      }
+    }
+    render(dt)
+    raf = requestAnimationFrame(frame)
+  }
+  raf = requestAnimationFrame(frame)
+
+  return {
+    destroy() {
+      cancelAnimationFrame(raf)
+      observer.disconnect()
+      document.removeEventListener('fullscreenchange', onFullChange)
+      if (recorder) recorder.stop()
+      for (const item of disposables) item.dispose?.()
+      renderer.dispose()
+      root.remove()
+    },
+    seek,
+  }
+}

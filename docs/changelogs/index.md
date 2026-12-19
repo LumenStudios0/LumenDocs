@@ -2,6 +2,22 @@
 
 ## Website updates
 
+### December 18, 2026
+
+#### Gladiator 1.7.0
+
+- **3D web replays.** You get 30 seconds around every flag at 20 frames a second, with armour, held items, hits, blocks, commands and nearby players.
+  - POV, Follow, Orbit and Free cameras.
+  - Hitboxes, aim line, speeds from 0.1x to 4x and video export.
+- **Clickable staff alerts** with TP, Check, Replay and one-click False flag buttons. False flags go to the global logs to tune the checks.
+- **Gladiator AI** reviews new high-point replays automatically and tells staff in game. `/gladiator ai <player>` asks by hand.
+- **Camera Guard:** freecam users get a fully black screen, and pack spoofers get caught.
+- **`/gladiator cleanviruses`:** finds and cleans infected plugins, keeping a backup of each original.
+- **Exploit patches** for animal and villager menu dupes, plus `/gladiator exploits`.
+- **`/gladiator update`** downloads the newest build for your licence.
+- **Fewer false flags** from lag bursts and tiny speed overshoots.
+- The dashboard has a new **Security** tab with virus scan results, Camera Guard stats and false flags by check. See [Gladiator 1.7](/products/gladiator#gladiator-1-7-replays-camera-guard-virus-cleaner-and-ai).
+
 ### December 1, 2026
 
 #### Centurion dashboard
