@@ -2,8 +2,13 @@
 //
 // mountReplay(container, { incident, chunks, labels }) builds its own canvas, HUD, timeline and side panels
 // and returns { destroy }. It has no framework dependency, so the dashboard mounts it and a plain HTML page
-// can test it. three.js is loaded from a CDN on first use so the docs bundle stays small. Terrain, players,
-// armour and items are drawn with procedural colours only: no game textures are shipped.
+// can test it. three.js is loaded from a CDN on first use so the docs bundle stays small.
+//
+// With the viewer's OK, mc-assets.js rebuilds the replay with Minecraft's own blocks, skins, items and HUD,
+// downloaded straight from Mojang into their browser (nothing of Mojang's is hosted by us). Without it, the
+// replay falls back to simple procedural colours.
+
+import { mcConsent, setMcConsent, loadMinecraft, composeWorld } from './mc-assets'
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js'
 let threePromise = null
@@ -78,7 +83,7 @@ function sample(frames, t) {
   const a = frames[lo], b = frames[hi]
   const k = (t - a[0]) / Math.max(1, b[0] - a[0])
   return [t, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k,
-    lerpAngle(a[4], b[4], k), a[5] + (b[5] - a[5]) * k, k < 0.5 ? a[6] : b[6], a[7] ?? b[7] ?? null]
+    lerpAngle(a[4], b[4], k), a[5] + (b[5] - a[5]) * k, k < 0.5 ? a[6] : b[6], a[7] ?? b[7] ?? null, a[8] ?? b[8] ?? null]
 }
 function equipAt(changes, t) {
   if (!changes?.length) return ['', '', '', '', '', '']
@@ -110,57 +115,70 @@ function eventText(event, subject) {
 
 // ------------------------------------------------------------------ styles (injected once)
 const CSS = `
-.glr{--glr-bg:#0b0f1a;--glr-panel:#111827;--glr-line:#1f2937;--glr-text:#e5e7eb;--glr-muted:#94a3b8;--glr-accent:var(--pd-accent,#f97316);
-  display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:10px;color:var(--glr-text);font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;outline:none}
-.glr.glr-full{position:fixed;inset:0;z-index:9999;background:#05070d;padding:10px}
+.glr{--glr-bg:#0a0810;--glr-panel:#13101b;--glr-raised:#1a1625;--glr-line:#2a2538;--glr-text:#eeecf4;--glr-muted:#a29db0;--glr-brand:#7200ff;--glr-accent:#a97bff;
+  display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:12px;color:var(--glr-text);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;outline:none}
+.glr.glr-full{position:fixed;inset:0;z-index:9999;background:var(--glr-bg);padding:12px}
 @media (max-width:900px){.glr{grid-template-columns:1fr}}
 .glr.glr-narrow{grid-template-columns:1fr}
-.glr-main{display:flex;flex-direction:column;gap:8px;min-width:0}
-.glr-stage{position:relative;height:460px;border-radius:12px;overflow:hidden;background:var(--glr-bg);border:1px solid var(--glr-line)}
+.glr-main{display:flex;flex-direction:column;gap:10px;min-width:0}
+.glr-stage{position:relative;height:480px;border-radius:16px;overflow:hidden;background:var(--glr-bg);border:1px solid var(--glr-line)}
 .glr-full .glr-stage{height:calc(100vh - 120px)}
-.glr-stage canvas{display:block;width:100%;height:100%;cursor:grab}
-.glr-stage canvas:active{cursor:grabbing}
-.glr-hud{position:absolute;left:10px;top:10px;padding:8px 10px;border-radius:10px;background:rgba(5,8,15,.72);backdrop-filter:blur(6px);
-  font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;min-width:190px;pointer-events:none}
-.glr-hud b{color:#fff;font-family:system-ui;font-size:13px}
-.glr-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-.glr-chip{padding:0 6px;border-radius:99px;background:#1e293b;color:#cbd5e1;font-size:11px}
-.glr-chip.on{background:var(--glr-accent);color:#111}
-.glr-cams{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(5,8,15,.72)}
-.glr-tools{position:absolute;right:10px;bottom:10px;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
-.glr button{font:inherit;color:inherit;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:4px 9px;cursor:pointer}
+.glr-stage>canvas{display:block;width:100%;height:100%;cursor:grab}
+.glr-stage>canvas:active{cursor:grabbing}
+.glr-stage canvas.glr-mchud{position:absolute;inset:0;pointer-events:none;cursor:default}
+.glr-hud{position:absolute;left:12px;top:12px;padding:10px 12px;border-radius:12px;background:rgba(10,8,16,.78);border:1px solid var(--glr-line);
+  font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--glr-muted);min-width:200px;pointer-events:none}
+.glr-hud b{color:var(--glr-text);font:600 13px ui-sans-serif,system-ui,sans-serif}
+.glr-hud .glr-check{color:#fca5a5;font:500 12px ui-sans-serif,system-ui,sans-serif}
+.glr-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.glr-chip{padding:0 7px;border-radius:99px;border:1px solid var(--glr-line);color:var(--glr-muted);font:500 11px/18px ui-sans-serif,system-ui,sans-serif}
+.glr-chip.on{background:var(--glr-brand);border-color:var(--glr-brand);color:#fff}
+.glr-cams{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:99px;background:rgba(10,8,16,.78);border:1px solid var(--glr-line)}
+.glr-tools{position:absolute;right:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
+.glr button{font:500 12px ui-sans-serif,system-ui,sans-serif;color:var(--glr-text);background:rgba(26,22,37,.92);border:1px solid var(--glr-line);border-radius:99px;padding:5px 11px;cursor:pointer;transition:border-color .15s,background .15s}
 .glr button:hover{border-color:var(--glr-accent)}
-.glr button.on{background:var(--glr-accent);border-color:var(--glr-accent);color:#111;font-weight:600}
+.glr button.on{background:var(--glr-brand);border-color:var(--glr-brand);color:#fff}
 .glr-cams button{border:0;background:transparent}
-.glr-flash{position:absolute;right:10px;top:10px;padding:6px 14px;border-radius:99px;background:rgba(220,38,38,.92);
-  color:#fff;font-weight:700;letter-spacing:.02em;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.glr-flash{position:absolute;right:12px;top:12px;padding:6px 14px;border-radius:99px;background:#dc2626;
+  color:#fff;font:600 12px ui-sans-serif,system-ui,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
 .glr-flash.show{opacity:1}
-.glr-watch{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:99px;background:rgba(5,8,15,.72);font-size:12px}
-.glr-msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--glr-muted);text-align:center;padding:20px}
-.glr-help{position:absolute;inset:0;background:rgba(5,8,15,.9);display:none;place-items:center}
+.glr-watch{position:absolute;left:12px;bottom:12px;padding:5px 11px;border-radius:99px;background:rgba(10,8,16,.78);border:1px solid var(--glr-line);font-size:12px;color:var(--glr-muted)}
+.glr-msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--glr-muted);text-align:center;padding:20px;background:var(--glr-bg)}
+.glr-consent{position:absolute;inset:0;display:grid;place-items:center;padding:20px;background:rgba(10,8,16,.94);z-index:5}
+.glr-consent>div{max-width:440px;padding:22px;border-radius:16px;background:var(--glr-panel);border:1px solid var(--glr-line)}
+.glr-consent h3{margin:0 0 8px;font-size:16px;color:var(--glr-text)}
+.glr-consent p{margin:0 0 14px;color:var(--glr-muted);font-size:13px}
+.glr-consent .glr-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.glr-consent button{padding:8px 16px;font-size:13px}
+.glr-consent label{display:flex;gap:6px;align-items:center;color:var(--glr-muted);font-size:12px}
+.glr-help{position:absolute;inset:0;background:rgba(10,8,16,.92);display:none;place-items:center}
 .glr-help.show{display:grid}
 .glr-help table{border-collapse:collapse;font-size:12px}
 .glr-help td{padding:3px 10px}
-.glr-help kbd{background:#1e293b;border:1px solid #334155;border-bottom-width:2px;border-radius:5px;padding:1px 6px;font:11px ui-monospace,monospace}
-.glr-bar{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:8px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--glr-panel);border:1px solid var(--glr-line)}
+.glr-help kbd{background:var(--glr-raised);border:1px solid var(--glr-line);border-bottom-width:2px;border-radius:6px;padding:1px 6px;font:11px ui-monospace,monospace}
+.glr-bar{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:10px;align-items:center;padding:8px 12px;border-radius:16px;background:var(--glr-panel);border:1px solid var(--glr-line)}
 .glr-time{font:12px ui-monospace,monospace;color:var(--glr-muted);white-space:nowrap}
 .glr-track{position:relative;height:30px}
 .glr-track canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .glr-track input{position:absolute;inset:0;width:100%;margin:0;opacity:0;cursor:pointer}
-.glr-bar select{font:inherit;color:inherit;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:3px 6px}
-.glr-side{display:flex;flex-direction:column;gap:8px;min-width:0}
-.glr-panel{background:var(--glr-panel);border:1px solid var(--glr-line);border-radius:12px;padding:10px;min-height:0}
-.glr-panel h4{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--glr-muted)}
-.glr-activity{max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:2px}
-.glr-ev{display:grid;grid-template-columns:42px 16px 1fr;gap:4px;align-items:center;padding:3px 4px;border-radius:6px;cursor:pointer;font-size:12px}
-.glr-ev:hover{background:#1e293b}.glr-ev.now{background:#1e293b;outline:1px solid #334155}
+.glr-bar select{font:inherit;color:inherit;background:var(--glr-raised);border:1px solid var(--glr-line);border-radius:99px;padding:3px 8px}
+.glr-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.glr-panel{background:var(--glr-panel);border:1px solid var(--glr-line);border-radius:16px;padding:12px 14px;min-height:0}
+.glr-panel h4{margin:0 0 8px;font:600 12px ui-sans-serif,system-ui,sans-serif;color:var(--glr-text)}
+.glr-activity{max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:1px}
+.glr-ev{display:grid;grid-template-columns:44px 8px 1fr;gap:6px;align-items:center;padding:4px 6px;border-radius:8px;cursor:pointer;font-size:12px}
+.glr-ev:hover,.glr-ev.now{background:var(--glr-raised)}
 .glr-ev small{color:var(--glr-muted);font-family:ui-monospace,monospace}
-.glr-ev.bad span{color:#f87171}.glr-ev.warn span{color:#fbbf24}.glr-ev.cmd span{color:#c084fc;font-family:ui-monospace,monospace}.glr-ev.info span{color:#60a5fa}
-.glr-equip{display:grid;grid-template-columns:22px 1fr;gap:3px 6px;font-size:12px;align-items:center}
-.glr-sw{width:18px;height:18px;border-radius:5px;border:1px solid #334155}
-.glr-near{display:flex;flex-direction:column;gap:3px}
-.glr-near button{display:flex;justify-content:space-between;text-align:left}
+.glr-ev b{width:6px;height:6px;border-radius:99px;background:#6b6480;font-size:0}
+.glr-ev.bad b{background:#f87171}.glr-ev.warn b{background:#fbbf24}.glr-ev.cmd b{background:var(--glr-accent)}.glr-ev.info b{background:#60a5fa}
+.glr-ev.bad span{color:#fca5a5}.glr-ev.cmd span{font-family:ui-monospace,monospace}
+.glr-equip{display:grid;grid-template-columns:22px 1fr;gap:4px 8px;font-size:12px;align-items:center}
+.glr-sw{width:20px;height:20px;border-radius:6px;border:1px solid var(--glr-line);background-size:cover;image-rendering:pixelated}
+.glr-near{display:flex;flex-direction:column;gap:4px}
+.glr-near button{display:flex;justify-content:space-between;text-align:left;border-radius:10px}
 .glr-muted{color:var(--glr-muted)}
+.glr-pov .glr-tools{top:56px;bottom:auto}
+.glr-pov .glr-watch{top:12px;bottom:auto}
 `
 
 function injectStyles() {
@@ -172,7 +190,7 @@ function injectStyles() {
 }
 
 // ------------------------------------------------------------------ the viewer
-export async function mountReplay(container, { incident, chunks = [] }) {
+export async function mountReplay(container, { incident, chunks = [], graphics = null, remount = null }) {
   injectStyles()
   const root = document.createElement('div')
   root.className = 'glr'
@@ -181,6 +199,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     <div class="glr-main">
       <div class="glr-stage">
         <canvas></canvas>
+        <canvas class="glr-mchud"></canvas>
         <div class="glr-hud"></div>
         <div class="glr-cams">${CAMERAS.map((cam, i) => `<button data-cam="${cam}" title="${CAMERA_LABELS[cam]} camera (${i + 1})">${CAMERA_LABELS[cam]}</button>`).join('')}</div>
         <div class="glr-tools">
@@ -189,6 +208,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
           <button data-tog="trail" title="Movement trail (T)">Trail</button>
           <button data-tog="names" title="Name tags (N)">Names</button>
           <button data-act="flag" title="Jump to the flag (M)">⚑ Flag</button>
+          <button data-act="graphics" title="Switch between Minecraft and simple graphics">Graphics</button>
           <button data-act="record" title="Export video">Export video</button>
           <button data-act="full" title="Fullscreen (F)">⛶</button>
           <button data-act="help" title="Shortcuts (?)">?</button>
@@ -228,7 +248,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
   const $ = selector => root.querySelector(selector)
   const stage = $('.glr-stage')
   const canvas = $('.glr-stage canvas')
-  const message = text => { const div = document.createElement('div'); div.className = 'glr-msg'; div.textContent = text; stage.appendChild(div) }
+  const message = text => { const div = document.createElement('div'); div.className = 'glr-msg'; div.textContent = text; stage.appendChild(div); return div }
 
   let THREE
   try { THREE = await loadThree() } catch {
@@ -252,18 +272,79 @@ export async function mountReplay(container, { incident, chunks = [] }) {
   const flagAt = tracks?.flagAt ?? duration
   const actors = [{
     id: incident.playerUuid || 'subject', name: incident.player || 'Player', frames: subjectFrames,
-    events: incident.events || [], equip: tracks?.equip || [], subject: true,
-  }, ...(tracks?.others || []).map(other => ({ id: other.u, name: other.n, frames: other.frames, events: other.events || [], equip: other.equip || [] }))]
+    events: incident.events || [], equip: tracks?.equip || [], subject: true, skinUrl: tracks?.skin || '', slim: !!tracks?.slim,
+  }, ...(tracks?.others || []).map(other => ({ id: other.u, name: other.n, frames: other.frames, events: other.events || [], equip: other.equip || [], skinUrl: other.skin || '', slim: !!other.slim }))]
 
   const xs = subjectFrames.map(f => f[1]), zs = subjectFrames.map(f => f[3]), ys = subjectFrames.map(f => f[2])
   const center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...ys), (Math.min(...zs) + Math.max(...zs)) / 2)
 
+  // ---------------------------------------------------------------- Minecraft graphics (with the viewer's OK)
+  let mc = null
+  const choice = graphics || mcConsent() || await askGraphics()
+  if (choice === 'yes' || choice === 'minecraft') {
+    const loading = message('Loading Minecraft graphics…')
+    try {
+      mc = await loadMinecraft(THREE, text => { loading.textContent = text + '…' })
+      const items = actors.flatMap(actor => actor.equip.flatMap(change => change[1].slice(0, 15).filter(item => item && !/^\d+$/.test(item))))
+      loading.textContent = 'Loading items and skins…'
+      await mc.prepareItems(items)
+      await mc.prepareArmor(items)
+      await Promise.all(actors.map(async actor => { actor.skin = await mc.skin(actor.skinUrl, actor.id) }))
+      loading.textContent = 'Building the world…'
+      var mcData = await composeWorld({ vol: tracks?.vol, chunks, center })
+      mc.setBiome(mcData?.biome || 'plains')
+      await mc.prepareBlocks(mcData ? mcData.palette : ['minecraft:grass_block'])
+    } catch (error) {
+      console.warn('Minecraft graphics unavailable:', error)
+      mc = null
+    }
+    loading.remove()
+  }
+  function askGraphics() {
+    return new Promise(resolve => {
+      const card = document.createElement('div')
+      card.className = 'glr-consent'
+      card.innerHTML = `<div><h3>Watch this replay in real Minecraft graphics?</h3>
+        <p>Gladiator rebuilds the spot with the game's own blocks, skins, items and HUD. Minecraft's files are downloaded straight
+        from Mojang into your browser, about 5 MB the first time, then kept on this device. Only continue if you own Minecraft: Java Edition.</p>
+        <div class="glr-row"><button class="on" data-yes>Use Minecraft graphics</button><button data-no>Simple graphics</button></div>
+        <label><input type="checkbox" checked> Remember my choice</label></div>`
+      stage.appendChild(card)
+      const done = value => { if (card.querySelector('input').checked) setMcConsent(value); card.remove(); resolve(value) }
+      card.querySelector('[data-yes]').addEventListener('click', () => done('yes'))
+      card.querySelector('[data-no]').addEventListener('click', () => done('no'))
+    })
+  }
+
   // ---------------------------------------------------------------- scene, sky, light
   const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 900)
+  const color = new THREE.Color()
+  let sky = null, clouds = null, mcWorld = null
+  if (mc) {
+    THREE.ColorManagement.enabled = false
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace
+    // the game's entity lighting: soft ambient plus two lights from above
+    scene.add(new THREE.AmbientLight('#ffffff', 0.4 * Math.PI))
+    for (const [lx, lz] of [[0.2, -0.7], [-0.2, 0.7]]) {
+      const light = new THREE.DirectionalLight('#ffffff', 0.6 * Math.PI)
+      light.position.set(lx, 1, lz)
+      scene.add(light)
+    }
+    const skyParts = mc.sky(scene, mcData?.biome || 'plains', center)
+    sky = skyParts.group
+    if (mcData) {
+      mcWorld = mc.buildWorld(mcData)
+      scene.add(mcWorld.group)
+      const reach = Math.max(24, Math.min(mcData.size[0], mcData.size[2]) / 2 - 2)
+      scene.fog = new THREE.Fog(skyParts.horizon ? new THREE.Color(...skyParts.horizon) : '#c0d8ff', reach * 0.62, reach)
+    }
+  } else buildSimpleWorld()
+
+  function buildSimpleWorld() {
   const horizon = new THREE.Color('#bcdcff')
   scene.background = horizon
   scene.fog = new THREE.Fog(horizon, 50, 170)
-  const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 900)
   scene.add(new THREE.HemisphereLight('#dfefff', '#4a3f35', 1.6))
   const sun = new THREE.DirectionalLight('#fff4dd', 1.7)
   sun.position.set(60, 120, 35)
@@ -276,7 +357,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     vertexShader: 'varying vec3 vPos; void main(){ vPos = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vPos; void main(){ float h = clamp(vPos.y * 1.6 + 0.1, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, pow(h, 0.8)), 1.0); }',
   }))
-  const sky = new THREE.Mesh(skyGeometry, skyMaterial)
+  sky = new THREE.Mesh(skyGeometry, skyMaterial)
   scene.add(sky)
   const sunDisc = new THREE.Mesh(keep(new THREE.PlaneGeometry(40, 40)), keep(new THREE.MeshBasicMaterial({ color: '#fff7c2', fog: false })))
   sunDisc.position.set(240, 330, 140)
@@ -286,7 +367,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
   // clouds: flat blocky slabs drifting slowly, like the game's
   const cloudGeometry = keep(new THREE.BoxGeometry(12, 1.2, 8))
   const cloudMaterial = keep(new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, fog: false }))
-  const clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, 70)
+  clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, 70)
   const cloudMatrix = new THREE.Matrix4()
   for (let i = 0; i < 70; i++) {
     const h = hash('cloud' + i)
@@ -358,7 +439,6 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       }
     }
   }
-  const color = new THREE.Color()
   const matrix = new THREE.Matrix4()
   if (solid.length) {
     const mesh = new THREE.InstancedMesh(cube, keep(new THREE.MeshLambertMaterial({ map: blockTexture })), solid.length)
@@ -385,6 +465,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     floor.rotation.x = -Math.PI / 2
     floor.position.set(center.x, center.y - 0.01, center.z)
     scene.add(floor)
+  }
   }
 
   // ---------------------------------------------------------------- players
@@ -418,7 +499,27 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     sprite.renderOrder = 10
     return sprite
   }
+  function buildMcPlayer(actor) {
+    const group = new THREE.Group()
+    const yawGroup = new THREE.Group()
+    group.add(yawGroup)
+    const slim = actor.skin?.slim ?? actor.slim
+    const model = mc.playerModel({ skin: actor.skin.canvas, slim, name: actor.name, sub: actor.subject && incident.check ? { text: incident.check, color: '#ff5555' } : null })
+    yawGroup.add(model.root)
+    const hitbox = new THREE.LineSegments(keep(new THREE.EdgesGeometry(keep(new THREE.BoxGeometry(0.6, 1.8, 0.6)))),
+      keep(new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 })))
+    hitbox.position.y = 0.9
+    group.add(hitbox)
+    const ring = new THREE.Mesh(keep(new THREE.RingGeometry(0.55, 0.75, 40)),
+      keep(new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })))
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 0.03
+    group.add(ring)
+    scene.add(group)
+    return { group, yawGroup, mc: model, hitbox, tag: model.tag, ring, slim }
+  }
   function buildPlayer(actor) {
+    if (mc && actor.skin) return buildMcPlayer(actor)
     const group = new THREE.Group()
     const body = new THREE.Group()
     group.add(body)
@@ -553,6 +654,8 @@ export async function mountReplay(container, { incident, chunks = [] }) {
   fpHand.add(fpItem)
   camera.add(fpHand)
   scene.add(camera)
+  const mcHand = mc ? mc.firstPerson(camera) : null
+  const mcHud = $('.glr-mchud')
 
   // ---------------------------------------------------------------- state
   const state = {
@@ -618,6 +721,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       state.free = { x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: state.lastYaw ?? 0, pitch: state.lastPitch ?? 20 }
     }
     state.cam = cam
+    root.classList.toggle('glr-pov', cam === 'pov' && !!mc)
     root.querySelectorAll('[data-cam]').forEach(button => button.classList.toggle('on', button.dataset.cam === cam))
   }
   function toggle(name) {
@@ -635,6 +739,10 @@ export async function mountReplay(container, { incident, chunks = [] }) {
   speedSelect.addEventListener('change', () => setSpeed(Number(speedSelect.value)))
   range.addEventListener('input', () => { state.playing = false; seek(Number(range.value)) })
   $('[data-act="flag"]').addEventListener('click', () => seek(flagAt - 2000))
+  const graphicsButton = $('[data-act="graphics"]')
+  graphicsButton.textContent = mc ? 'Simple graphics' : 'Minecraft graphics'
+  graphicsButton.addEventListener('click', () => { setMcConsent(mc ? 'no' : 'yes'); remount?.() })
+  if (!remount) graphicsButton.remove()
   const help = $('.glr-help')
   $('[data-act="help"]').addEventListener('click', () => help.classList.toggle('show'))
   help.addEventListener('click', () => help.classList.remove('show'))
@@ -734,6 +842,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     const present = frame && t >= actor.frames[0][0] - 100 && t <= actor.frames[actor.frames.length - 1][0] + 100
     model.group.visible = !!present
     if (!present) return null
+    if (model.mc) return updateMcActor(actor, frame, t, dt)
     const [, x, y, z, yaw, pitch, flags] = frame
     const sneaking = (flags & 4) !== 0, gliding = (flags & 16) !== 0, swimming = (flags & 32) !== 0
     model.group.position.set(x, y, z)
@@ -768,8 +877,100 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     return { frame, speed, sneaking, gliding, swimming, eye: y + (sneaking ? SNEAK_EYE : gliding || swimming ? 0.4 : EYE) }
   }
 
+  const wrapDeg = a => ((((a + 180) % 360) + 360) % 360) - 180
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v))
+  function updateMcActor(actor, frame, t, dt) {
+    const model = actor.model, m = model.mc
+    const [, x, y, z, yaw, pitch, flags] = frame
+    const sneaking = (flags & 4) !== 0, gliding = (flags & 16) !== 0, swimming = (flags & 32) !== 0, blocking = (flags & 64) !== 0
+    model.group.position.set(x, y, z)
+    const previous = sample(actor.frames, t - 100)
+    const dx = previous ? x - previous[1] : 0, dz = previous ? z - previous[3] : 0
+    const speed = previous ? Math.hypot(dx, dz) / 0.1 : 0
+    // the body turns toward where the player walks and lags behind the head, like in the game
+    let target = m.bodyYaw ?? yaw
+    if (speed > 0.6) {
+      let move = (Math.atan2(-dx, dz) * 180) / Math.PI
+      if (Math.abs(wrapDeg(move - yaw)) > 95) move += 180
+      target = move
+    }
+    const limit = speed > 0.6 ? 75 : 50
+    const off = wrapDeg(yaw - target)
+    if (Math.abs(off) > limit) target = yaw - Math.sign(off) * limit
+    m.bodyYaw = m.bodyYaw == null || dt > 400 ? target : m.bodyYaw + wrapDeg(target - m.bodyYaw) * Math.min(1, dt * 0.012)
+    const R = Math.PI / 180
+    model.yawGroup.rotation.y = -m.bodyYaw * R
+    m.head.rotation.set(clampN(pitch, -90, 90) * R, -clampN(wrapDeg(yaw - m.bodyYaw), -85, 85) * R, 0)
+    // limbs: the game's walk cycle
+    m.limbAmount += (Math.min(1, speed / 5) - m.limbAmount) * Math.min(1, dt * 0.01)
+    m.limbSwing += (m.limbAmount * dt) / 50
+    const ls = m.limbSwing, la = m.limbAmount, age = t / 50
+    m.rightArm.rotation.set(Math.cos(ls * 0.6662 + Math.PI) * la, 0, 0)
+    m.leftArm.rotation.set(Math.cos(ls * 0.6662) * la, 0, 0)
+    m.rightLeg.rotation.set(Math.cos(ls * 0.6662) * 1.4 * la, 0, 0)
+    m.leftLeg.rotation.set(Math.cos(ls * 0.6662 + Math.PI) * 1.4 * la, 0, 0)
+    m.body.rotation.set(0, 0, 0)
+    const items = equipAt(actor.equip, t)
+    if (items[4]) m.rightArm.rotation.x = m.rightArm.rotation.x * 0.5 - Math.PI / 10
+    if (items[5]) m.leftArm.rotation.x = m.leftArm.rotation.x * 0.5 - Math.PI / 10
+    if (blocking) {
+      const left = /shield/.test(items[5] || '') && !/shield/.test(items[4] || '')
+      const arm = left ? m.leftArm : m.rightArm
+      arm.rotation.x = arm.rotation.x * 0.5 - 0.9424778
+      arm.rotation.y = (left ? -1 : 1) * 0.5235988
+    }
+    const swing = actor.events.findLast?.(event => (event[1] === 'swing' || event[1] === 'hit') && event[0] <= t && t - event[0] < 300)
+    if (swing) {
+      const f = (t - swing[0]) / 300
+      const bodyY = Math.sin(Math.sqrt(f) * Math.PI * 2) * 0.2
+      m.body.rotation.y = -bodyY
+      m.rightArm.rotation.y -= bodyY
+      m.leftArm.rotation.y -= bodyY
+      m.leftArm.rotation.x += bodyY
+      let g = 1 - f
+      g = 1 - g * g * g * g
+      m.rightArm.rotation.x -= Math.sin(g * Math.PI) * 1.2 + Math.sin(f * Math.PI) * -(m.head.rotation.x - 0.7) * 0.75
+      m.rightArm.rotation.y -= bodyY * 2
+      m.rightArm.rotation.z += Math.sin(f * Math.PI) * 0.4
+    }
+    m.rightArm.rotation.z -= Math.cos(age * 0.09) * 0.05 + 0.05
+    m.leftArm.rotation.z += Math.cos(age * 0.09) * 0.05 + 0.05
+    m.rightArm.rotation.x += Math.sin(age * 0.067) * 0.05
+    m.leftArm.rotation.x -= Math.sin(age * 0.067) * 0.05
+    const P = 0.9375 / 16
+    m.body.position.y = (sneaking ? 20.8 : 24) * P
+    m.head.position.y = (sneaking ? 19.8 : 24) * P
+    m.rightArm.position.y = m.leftArm.position.y = (sneaking ? 18.8 : model.slim ? 21.5 : 22) * P
+    m.rightLeg.position.set(-1.9 * P, (sneaking ? 11.8 : 12) * P, sneaking ? -4 * P : 0)
+    m.leftLeg.position.set(1.9 * P, (sneaking ? 11.8 : 12) * P, sneaking ? -4 * P : 0)
+    if (sneaking) { m.body.rotation.x = 0.5; m.rightArm.rotation.x += 0.4; m.leftArm.rotation.x += 0.4 }
+    const lying = gliding || swimming
+    m.root.rotation.x = lying ? Math.PI / 2 : 0
+    m.root.position.set(0, lying ? 0.3 : 0, lying ? -0.9 : 0)
+    const hurt = actor.events.findLast?.(event => event[1] === 'hurt' && event[0] <= t && t - event[0] < 500)
+    m.setLight(mcWorld ? mcWorld.brightnessAt(x, y + 1, z) : 1, !!hurt)
+    m.setArmor(items)
+    m.setHeld(items[4], items[5])
+    model.hitbox.visible = state.hitboxes
+    model.hitbox.scale.y = sneaking ? 1.5 / 1.8 : lying ? 0.6 / 1.8 : 1
+    model.hitbox.position.y = 0.9 * model.hitbox.scale.y
+    model.tag.visible = state.names
+    model.tag.position.y = sneaking ? 1.75 : 2.05
+    const near = actor.subject && Math.abs(t - flagAt) < 1500
+    model.hitbox.material.color.set(near ? '#ef4444' : actor.subject ? '#ffffff' : '#93c5fd')
+    model.ring.material.opacity = near ? 0.45 + Math.sin(t / 90) * 0.35 : 0
+    return { frame, speed, sneaking, gliding, swimming, eye: y + (sneaking ? SNEAK_EYE : lying ? 0.4 : EYE) }
+  }
+
+  function drawMcHud(g, w, h, view, actor, t, bottom = h) {
+    const items = equipAt(actor.equip, t)
+    mc.drawHud(g, w, h, { hp: view.frame[7] ?? 20, food: view.frame[8] ?? null, items, renderer, bottom })
+  }
+
   function render(dt) {
     const t = state.t
+    if (mcWorld) mcWorld.update(t)
+    if (mc) mc.tick(performance.now())
     const views = actors.map(actor => updateActor(actor, t, dt))
     const focus = actors[state.focus] && views[state.focus] ? state.focus : 0
     const view = views[focus]
@@ -810,7 +1011,8 @@ export async function mountReplay(container, { incident, chunks = [] }) {
 
     // camera
     actor.model.group.visible = actor.model.group.visible && state.cam !== 'pov'
-    fpHand.visible = state.cam === 'pov' && !!view
+    fpHand.visible = !mc && state.cam === 'pov' && !!view
+    if (mcHand) mcHand.group.visible = state.cam === 'pov' && !!view
     if (view) {
       const [, x, y, z, yaw, pitch] = view.frame
       state.lastYaw = yaw; state.lastPitch = pitch
@@ -819,10 +1021,15 @@ export async function mountReplay(container, { incident, chunks = [] }) {
         camera.position.set(x, view.eye, z)
         camera.lookAt(x + dir[0], view.eye + dir[1], z + dir[2])
         const main = equipAt(actor.equip, t)[4]
-        fpItem.visible = !!main
-        if (main) { fpItem.material.color.set(itemColor(main)); fpItem.scale.setScalar(isTool(main) ? 1.4 : 2.2) }
         const swinging = actor.events.findLast?.(event => (event[1] === 'swing' || event[1] === 'hit') && event[0] <= t && t - event[0] < 300)
-        fpHand.rotation.x = swinging ? -Math.sin(((t - swinging[0]) / 300) * Math.PI) * 0.6 : 0
+        if (mcHand) {
+          mcHand.update({ skin: actor.skin?.canvas, slim: actor.model.slim, main, swing: swinging ? (t - swinging[0]) / 300 : null,
+            light: mcWorld ? mcWorld.brightnessAt(x, view.eye, z) : 1 })
+        } else {
+          fpItem.visible = !!main
+          if (main) { fpItem.material.color.set(itemColor(main)); fpItem.scale.setScalar(isTool(main) ? 1.4 : 2.2) }
+          fpHand.rotation.x = swinging ? -Math.sin(((t - swinging[0]) / 300) * Math.PI) * 0.6 : 0
+        }
       } else if (state.cam === 'follow') {
         const behind = lookDir(yaw, Math.max(-10, Math.min(45, pitch * 0.5 + 12)))
         v.set(x - behind[0] * state.followDist, view.eye - behind[1] * state.followDist + 0.4, z - behind[2] * state.followDist)
@@ -851,14 +1058,14 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       camera.lookAt(f.x + dir[0], f.y + dir[1], f.z + dir[2])
     }
     sky.position.copy(camera.position)
-    clouds.position.x = center.x + ((performance.now() / 1000) * 0.6) % 400
+    if (!mc) clouds.position.x = center.x + ((performance.now() / 1000) * 0.6) % 400
 
     // HUD and panels
     if (view) {
       const [, x, y, z, yaw, pitch, flags, hp] = view.frame
       const vertical = (() => { const p = sample(actor.frames, t - 150); return p ? (y - p[2]) / 0.15 : 0 })()
       const chip = (on, text) => `<span class="glr-chip ${on ? 'on' : ''}">${text}</span>`
-      hud.innerHTML = `<b>${esc(actor.name)}</b>${actor.subject ? ` <span style="color:#fca5a5">· ${esc(incident.check || '')}</span>` : ''}<br>
+      hud.innerHTML = `<b>${esc(actor.name)}</b>${actor.subject ? ` <span class="glr-check">· ${esc(incident.check || '')}</span>` : ''}<br>
         XYZ ${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}<br>
         Yaw ${(((yaw % 360) + 540) % 360 - 180).toFixed(1)}°  Pitch ${pitch.toFixed(1)}°<br>
         Speed ${view.speed.toFixed(2)} b/s  ·  Up ${vertical.toFixed(2)} b/s<br>
@@ -896,7 +1103,9 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       $('.glr-equip').innerHTML = actor.equip.length ? slots.map((slot, n) => {
         const item = items[n]
         const hex = item ? (n < 4 ? armorColor(item) : itemColor(item)) : 'transparent'
-        return `<span class="glr-sw" style="background:${hex}" title="${slot}"></span><span>${slot}: <b>${esc(prettyName(item))}</b></span>`
+        const icon = mc && item ? mc.icon(item, renderer) : null
+        const style = icon ? `background:#1a1625 url(${icon.toDataURL()}) center/16px no-repeat` : `background:${hex}`
+        return `<span class="glr-sw" style="${style}" title="${slot}"></span><span>${slot}: <b>${esc(prettyName(item))}</b></span>`
       }).join('') : '<p class="glr-muted" style="grid-column:1/-1;margin:0">Recorded by Gladiator 1.7 and newer.</p>'
       const nearby = actors.map((other, n) => ({ other, n, view: views[n] })).filter(item => item.n !== focus && item.view)
       $('.glr-near').innerHTML = (focus ? `<button data-focus="0"><span>↩ Back to ${esc(actors[0].name)}</span></button>` : '') + (nearby.length
@@ -910,6 +1119,18 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     }
     drawTrack()
     renderer.render(scene, camera)
+    // the game's own HUD while watching through the player's eyes
+    if (mc && mcHud) {
+      const dpr = state.exporting ? 1 : Math.min(2, window.devicePixelRatio || 1)
+      const w = Math.round(stage.clientWidth * dpr), h = Math.round(stage.clientHeight * dpr)
+      if (mcHud.width !== w || mcHud.height !== h) { mcHud.width = w; mcHud.height = h }
+      const g = mcHud.getContext('2d')
+      g.clearRect(0, 0, w, h)
+      const pov = state.cam === 'pov' && view
+      hud.style.display = pov ? 'none' : ''
+      if (pov && !state.capturing) drawMcHud(g, w, h, view, actor, t)
+      state.hudView = pov ? { view, actor } : null
+    }
   }
 
   // ---------------------------------------------------------------- video frames with the HUD burned in
@@ -920,7 +1141,8 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     const o = state.overlay
     const font = (size, weight = 500, mono = false) => `${weight} ${size * s}px ${mono ? 'ui-monospace,SFMono-Regular,Menlo,monospace' : 'system-ui,-apple-system,Segoe UI,sans-serif'}`
     g.textBaseline = 'top'
-    if (o) {
+    const gameView = mc && state.cam === 'pov'
+    if (o && !gameView) {
       // HUD
       const lines = [
         `XYZ  ${o.x.toFixed(2)} / ${o.y.toFixed(2)} / ${o.z.toFixed(2)}`,
@@ -930,7 +1152,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
         ...(o.aim ? [`Looking at ${o.aim.name} · ${o.aim.dist.toFixed(2)} blocks`] : []),
       ]
       const boxH = (44 + lines.length * 19 + 30) * s
-      roundBox(g, 16 * s, 16 * s, 330 * s, boxH, 12 * s, 'rgba(5,8,15,0.74)')
+      roundBox(g, 16 * s, 16 * s, 330 * s, boxH, 14 * s, 'rgba(10,8,16,0.8)')
       g.fillStyle = '#fff'; g.font = font(16, 700); g.fillText(o.name, 30 * s, 28 * s)
       if (o.subject) { const nw = g.measureText(o.name).width; g.fillStyle = '#fca5a5'; g.font = font(14, 600); g.fillText(`· ${incident.check || ''}`, 30 * s + nw + 8 * s, 30 * s) }
       g.fillStyle = '#cbd5e1'; g.font = font(13, 500, true)
@@ -940,8 +1162,8 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       for (const [on, label] of [[o.flags & 2, 'Sprint'], [o.flags & 4, 'Sneak'], [o.flags & 1, 'Ground'], [!(o.flags & 1) && !(o.flags & 8), 'Air'], [o.flags & 8, 'Fly'], [o.flags & 16, 'Glide'], [o.flags & 32, 'Swim']]) {
         g.font = font(11, 600)
         const cw = g.measureText(label).width + 14 * s
-        roundBox(g, cx, cy, cw, 18 * s, 9 * s, on ? '#f97316' : '#1e293b')
-        g.fillStyle = on ? '#111' : '#cbd5e1'; g.fillText(label, cx + 7 * s, cy + 3 * s)
+        roundBox(g, cx, cy, cw, 18 * s, 9 * s, on ? '#7200ff' : '#1a1625')
+        g.fillStyle = on ? '#fff' : '#a29db0'; g.fillText(label, cx + 7 * s, cy + 3 * s)
         cx += cw + 5 * s
       }
       // right column: equipment, nearby, activity
@@ -949,8 +1171,8 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       let py = 16 * s
       const panel = (title, rows, draw) => {
         const ph = (34 + rows * 20) * s
-        roundBox(g, px, py, 270 * s, ph, 12 * s, 'rgba(5,8,15,0.74)')
-        g.fillStyle = '#94a3b8'; g.font = font(11, 700); g.fillText(title.toUpperCase(), px + 14 * s, py + 12 * s)
+        roundBox(g, px, py, 270 * s, ph, 14 * s, 'rgba(10,8,16,0.8)')
+        g.fillStyle = '#eeecf4'; g.font = font(12, 600); g.fillText(title, px + 14 * s, py + 12 * s)
         draw(px + 14 * s, py + 32 * s)
         py += ph + 10 * s
       }
@@ -958,7 +1180,9 @@ export async function mountReplay(container, { incident, chunks = [] }) {
         panel(`Equipment · ${o.name}`, 6, (x0, y0) => {
           ['Helmet', 'Chest', 'Legs', 'Boots', 'Main', 'Off hand'].forEach((slot, n) => {
             const item = o.items[n]
-            roundBox(g, x0, y0 + n * 20 * s, 14 * s, 14 * s, 3 * s, item ? (n < 4 ? armorColor(item) : itemColor(item)) : '#1e293b')
+            const icon = mc && item ? mc.icon(item, renderer) : null
+            if (icon) { g.imageSmoothingEnabled = false; g.drawImage(icon, x0 - 1 * s, y0 + n * 20 * s - 1 * s, 16 * s, 16 * s); g.imageSmoothingEnabled = true }
+            else roundBox(g, x0, y0 + n * 20 * s, 14 * s, 14 * s, 3 * s, item ? (n < 4 ? armorColor(item) : itemColor(item)) : '#1a1625')
             g.fillStyle = '#e5e7eb'; g.font = font(12, 500); g.fillText(`${slot}: ${prettyName(item)}`, x0 + 22 * s, y0 + n * 20 * s)
           })
         })
@@ -979,25 +1203,37 @@ export async function mountReplay(container, { incident, chunks = [] }) {
           g.fillText(text, x0 + 46 * s, y0 + n * 20 * s)
         }))
       }
-      // flag banner and camera label
+    }
+    if (o) {
+      // flag banner
       if (o.near) {
         g.font = font(15, 800)
         const label = `⚑ FLAGGED · ${incident.check || ''}${incident.points != null ? ' · ' + incident.points + ' pts' : ''}`
         const bw = g.measureText(label).width + 32 * s
-        roundBox(g, (w - bw) / 2, 64 * s, bw, 32 * s, 16 * s, 'rgba(220,38,38,0.92)')
-        g.fillStyle = '#fff'; g.fillText(label, (w - bw) / 2 + 16 * s, 72 * s)
+        const fy = gameView ? 16 * s : 64 * s
+        roundBox(g, (w - bw) / 2, fy, bw, 32 * s, 16 * s, 'rgba(220,38,38,0.92)')
+        g.fillStyle = '#fff'; g.fillText(label, (w - bw) / 2 + 16 * s, fy + 8 * s)
       }
+    }
+    if (gameView) {
+      // first person reads like real gameplay: only a small tag and the time in the corner
+      g.font = font(12, 700); g.fillStyle = 'rgba(255,255,255,0.9)'; g.textAlign = 'right'
+      g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 4 * s
+      g.fillText(`${o ? o.name + ' · ' : ''}${fmtTime(state.t)}`, w - 20 * s, 20 * s)
+      g.font = font(11, 600); g.fillStyle = 'rgba(255,255,255,0.65)'; g.fillText('GLADIATOR REPLAY', w - 20 * s, 38 * s)
+      g.shadowBlur = 0; g.textAlign = 'left'
+      return
     }
     g.font = font(12, 700)
     const camLabel = `${CAMERA_LABELS[state.cam].toUpperCase()} CAMERA${state.focus ? ' · watching ' + actors[state.focus].name : ''}`
     const lw = g.measureText(camLabel).width + 24 * s
-    roundBox(g, (w - lw) / 2, 20 * s, lw, 26 * s, 13 * s, 'rgba(5,8,15,0.74)')
-    g.fillStyle = '#fdba74'; g.fillText(camLabel, (w - lw) / 2 + 12 * s, 27 * s)
+    roundBox(g, (w - lw) / 2, 20 * s, lw, 26 * s, 13 * s, 'rgba(10,8,16,0.8)')
+    g.fillStyle = '#c4a5ff'; g.fillText(camLabel, (w - lw) / 2 + 12 * s, 27 * s)
     // timeline
     const by = h - 62 * s
-    roundBox(g, 16 * s, by, w - 32 * s, 46 * s, 12 * s, 'rgba(5,8,15,0.8)')
+    roundBox(g, 16 * s, by, w - 32 * s, 46 * s, 14 * s, 'rgba(10,8,16,0.82)')
     g.fillStyle = '#fff'; g.font = font(14, 700); g.fillText(state.playing || state.capturing ? '▶' : '❚❚', 30 * s, by + 15 * s)
-    g.fillStyle = '#cbd5e1'; g.font = font(13, 500, true); g.fillText(`${fmtTime(state.t)} / ${fmtTime(duration)}`, 54 * s, by + 15 * s)
+    g.fillStyle = '#a29db0'; g.font = font(13, 500, true); g.fillText(`${fmtTime(state.t)} / ${fmtTime(duration)}`, 54 * s, by + 15 * s)
     const tx = 200 * s, tw = w - 32 * s - 200 * s - 150 * s
     if (trackCanvas.width) g.drawImage(trackCanvas, tx, by + 8 * s, tw, 30 * s)
     g.textAlign = 'right'
@@ -1014,6 +1250,7 @@ export async function mountReplay(container, { incident, chunks = [] }) {
     if (exportCanvas.width !== w || exportCanvas.height !== h) { exportCanvas.width = w; exportCanvas.height = h }
     const g = exportCanvas.getContext('2d')
     g.drawImage(canvas, 0, 0, w, h)
+    if (mc && state.hudView) drawMcHud(g, w, h, state.hudView.view, state.hudView.actor, state.t, h - 70 * (h / 720))
     drawOverlay(g, w, h)
     return exportCanvas
   }
@@ -1071,6 +1308,8 @@ export async function mountReplay(container, { incident, chunks = [] }) {
       document.removeEventListener('fullscreenchange', onFullChange)
       if (recorder) recorder.stop()
       for (const item of disposables) item.dispose?.()
+      mc?.dispose()
+      if (mc) THREE.ColorManagement.enabled = true
       renderer.dispose()
       root.remove()
     },

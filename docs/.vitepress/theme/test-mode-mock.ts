@@ -187,6 +187,135 @@ function genChunks(world: string, minX: number, maxX: number, minZ: number, maxZ
   return chunks
 }
 
+// The exact blocks around a flag, like the plugin's world capture: a palette of block states and one index per
+// block (y, then z, then x). Rolling grass with flowers, trees, a pond, a small house, a path and lights.
+function genVolume(world: string, cx: number, cz: number, route: { x0: number, x1: number, z0: number, z1: number }) {
+  const W = 81, H = 30, D = 81, x0 = cx - 40, y0 = 50, z0 = cz - 40
+  const palette = ['minecraft:air']
+  const ids = new Map<string, number>([['minecraft:air', 0]])
+  const id = (state: string) => { let n = ids.get(state); if (n == null) { n = palette.length; palette.push(state); ids.set(state, n) } return n }
+  const grid = new Uint16Array(W * H * D)
+  const set = (x: number, y: number, z: number, state: string) => {
+    const lx = x - x0, ly = y - y0, lz = z - z0
+    if (lx < 0 || ly < 0 || lz < 0 || lx >= W || ly >= H || lz >= D) return
+    grid[(ly * D + lz) * W + lx] = id(state)
+  }
+  const get = (x: number, y: number, z: number) => palette[grid[((y - y0) * D + (z - z0)) * W + (x - x0)]] || 'minecraft:air'
+  const rand = (x: number, z: number, salt = 0) => { let h = (x * 374761393 + z * 668265263 + salt * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296 }
+  const nearRoute = (x: number, z: number, pad: number) => x > route.x0 - pad && x < route.x1 + pad && z > route.z0 - pad && z < route.z1 + pad
+  const leaves = (kind: string) => `minecraft:${kind}_leaves[distance=1,persistent=false,waterlogged=false]`
+  // ground
+  for (let z = z0; z < z0 + D; z++) for (let x = x0; x < x0 + W; x++) {
+    // never a pond under the route: the replay's player walks on solid ground, like the real capture
+    const pond = pondAt(x, z) > 0.72 && !nearRoute(x, z, 3)
+    const top = pond ? 63 : groundAt(world, x, z)
+    for (let y = y0; y <= top; y++) {
+      const ore = rand(x, z, y) < 0.012 ? (y < 56 ? 'minecraft:iron_ore' : 'minecraft:coal_ore') : 'minecraft:stone'
+      set(x, y, z, y < top - 3 ? ore : y < top ? 'minecraft:dirt' : 'minecraft:grass_block[snowy=false]')
+    }
+    if (pond) {
+      set(x, 61, z, 'minecraft:sand')
+      set(x, 62, z, 'minecraft:water[level=0]'); set(x, 63, z, 'minecraft:water[level=0]')
+      if (rand(x, z, 9) < 0.08) set(x, 62, z, 'minecraft:seagrass')
+    } else if (pondAt(x, z) > 0.6 && !nearRoute(x, z, 1)) {
+      set(x, top, z, 'minecraft:sand')
+    } else {
+      const r = rand(x, z, 1)
+      const above = top + 1
+      if (r < 0.1) set(x, above, z, 'minecraft:short_grass')
+      else if (r < 0.104 && above < 70) { set(x, above, z, 'minecraft:tall_grass[half=lower]'); set(x, above + 1, z, 'minecraft:tall_grass[half=upper]') }
+      else if (r < 0.215) set(x, above, z, 'minecraft:poppy')
+      else if (r < 0.23) set(x, above, z, 'minecraft:dandelion')
+      else if (r < 0.237) set(x, above, z, 'minecraft:oxeye_daisy')
+      else if (r < 0.242) set(x, above, z, 'minecraft:cornflower')
+    }
+  }
+  // a small oak house beside the fight, door toward the path
+  const hx = Math.round(route.x0 + 6), hz = Math.round(route.z1 + 5)
+  let floor = 0
+  for (let x = hx; x <= hx + 6; x++) for (let z = hz; z <= hz + 6; z++) floor = Math.max(floor, groundAt(world, x, z))
+  for (let x = hx; x <= hx + 6; x++) for (let z = hz; z <= hz + 6; z++) {
+    for (let y = groundAt(world, x, z) - 1; y <= floor; y++) set(x, y, z, 'minecraft:cobblestone')
+    for (let y = floor + 1; y <= floor + 10; y++) set(x, y, z, 'minecraft:air')
+    const wall = x === hx || x === hx + 6 || z === hz || z === hz + 6
+    const corner = (x === hx || x === hx + 6) && (z === hz || z === hz + 6)
+    if (!wall) { set(x, floor, z, 'minecraft:oak_planks'); continue }
+    for (let y = floor + 1; y <= floor + 3; y++) {
+      const window = !corner && y === floor + 2 && (x === hx + 2 || x === hx + 4 || z === hz + 3)
+      set(x, y, z, corner ? 'minecraft:oak_log[axis=y]' : window ? 'minecraft:glass' : 'minecraft:oak_planks')
+    }
+  }
+  for (let layer = 0; layer < 4; layer++) {
+    const y = floor + 4 + layer
+    for (let x = hx - 1 + layer; x <= hx + 7 - layer; x++) {
+      set(x, y, hz - 1 + layer, 'minecraft:spruce_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]')
+      set(x, y, hz + 7 - layer, 'minecraft:spruce_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]')
+      if (layer < 3) for (let z = hz + layer; z <= hz + 6 - layer; z++) set(x, y, z, layer === 0 && (x === hx - 1 || x === hx + 7) ? 'minecraft:air' : 'minecraft:spruce_planks')
+    }
+    if (layer === 3) for (let x = hx + 2; x <= hx + 4; x++) set(x, y, hz + 3, 'minecraft:spruce_slab[type=bottom,waterlogged=false]')
+  }
+  for (let x = hx; x <= hx + 6; x++) for (let z = hz; z <= hz + 6; z++) if (x === hx || x === hx + 6) set(x, floor + 4, z, 'minecraft:oak_planks')
+  set(hx + 3, floor + 1, hz, 'minecraft:oak_door[facing=north,half=lower,hinge=left,open=false,powered=false]')
+  set(hx + 3, floor + 2, hz, 'minecraft:oak_door[facing=north,half=upper,hinge=left,open=false,powered=false]')
+  set(hx + 2, floor + 3, hz - 1, 'minecraft:wall_torch[facing=north]')
+  set(hx + 4, floor + 3, hz - 1, 'minecraft:wall_torch[facing=north]')
+  set(hx + 1, floor + 1, hz + 5, 'minecraft:crafting_table')
+  set(hx + 2, floor + 1, hz + 5, 'minecraft:furnace[facing=north,lit=true]')
+  set(hx + 5, floor + 1, hz + 5, 'minecraft:chest[facing=north,type=single,waterlogged=false]')
+  set(hx + 5, floor + 1, hz + 1, 'minecraft:red_bed[facing=south,occupied=false,part=head]')
+  set(hx + 1, floor + 1, hz + 1, 'minecraft:lantern[hanging=false,waterlogged=false]')
+  // a dirt path from the door down to the fight, with lanterns on fence posts
+  for (let z = Math.round(route.z0) - 2; z < hz; z++) for (const x of [hx + 3, hx + 2]) {
+    const top = groundAt(world, x, z)
+    if (pondAt(x, z) > 0.6) continue
+    set(x, top, z, rand(x, z, 4) < 0.15 ? 'minecraft:coarse_dirt' : 'minecraft:dirt_path')
+    set(x, top + 1, z, 'minecraft:air')
+  }
+  for (const [px, pz] of [[hx + 1, hz - 3], [hx + 4, hz - 3]]) {
+    const top = groundAt(world, px, pz)
+    set(px, top + 1, pz, 'minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]')
+    set(px, top + 2, pz, 'minecraft:lantern[hanging=false,waterlogged=false]')
+  }
+  // fence around a little garden beside the house
+  for (let x = hx + 8; x <= hx + 13; x++) for (let z = hz + 1; z <= hz + 5; z++) {
+    const top = groundAt(world, x, z)
+    const edge = x === hx + 8 || x === hx + 13 || z === hz + 1 || z === hz + 5
+    if (edge) {
+      const ew = (z === hz + 1 || z === hz + 5)
+      set(x, top + 1, z, `minecraft:oak_fence[east=${ew && x < hx + 13},north=${!ew || z === hz + 5 ? (x === hx + 8 || x === hx + 13) && z > hz + 1 : false},south=${(x === hx + 8 || x === hx + 13) && z < hz + 5},waterlogged=false,west=${ew && x > hx + 8}]`)
+    } else {
+      set(x, top, z, 'minecraft:farmland[moisture=7]')
+      set(x, top + 1, z, `minecraft:wheat[age=${(x + z) % 8}]`)
+    }
+  }
+  // trees, kept off the route
+  for (let z = z0 + 3; z < z0 + D - 3; z++) for (let x = x0 + 3; x < x0 + W - 3; x++) {
+    if (rand(x, z, 2) > 0.012 || nearRoute(x, z, 6) || pondAt(x, z) > 0.5) continue
+    if (x > hx - 4 && x < hx + 16 && z > hz - 5 && z < hz + 10) continue
+    const top = groundAt(world, x, z)
+    if (get(x, top + 1, z) === 'minecraft:oak_log[axis=y]' || !get(x, top, z).startsWith('minecraft:grass_block')) continue
+    const birch = rand(x, z, 3) < 0.3
+    const kind = birch ? 'birch' : 'oak'
+    const height = 4 + Math.floor(rand(x, z, 5) * 3)
+    set(x, top, z, 'minecraft:dirt')
+    for (let y = top + height - 2; y <= top + height + 1; y++) {
+      const r = y >= top + height ? 1 : 2
+      for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
+        if (Math.abs(a) === r && Math.abs(b) === r && (y === top + height + 1 || rand(x + a, z + b, y) < 0.5)) continue
+        if (get(x + a, y, z + b) === 'minecraft:air' || get(x + a, y, z + b).includes('grass') && !get(x + a, y, z + b).includes('block')) set(x + a, y, z + b, leaves(kind))
+      }
+    }
+    for (let y = top + 1; y <= top + height; y++) set(x, y, z, `minecraft:${kind}_log[axis=y]`)
+  }
+  // torches along the edge of the route
+  for (let x = Math.round(route.x0); x < route.x1; x += 9) for (const z of [Math.round(route.z0) - 3, Math.round(route.z1) + 3]) {
+    if (pondAt(x, z) > 0.6) continue
+    set(x, groundAt(world, x, z) + 1, z, 'minecraft:torch')
+  }
+  const bytes = new Uint8Array(grid.buffer)
+  return { v: 1, origin: [x0, y0, z0], size: [W, H, D], palette, raw: bytes, biome: 'plains', changes: [] as any[] }
+}
+
 // A Gladiator 1.7 replay: 30 seconds at 20 frames a second with health, armour, held items,
 // a nearby player, hits with reach, swings, blocks, a command and the flag 22 seconds in.
 function buildIncident(id: string) {
@@ -217,27 +346,47 @@ function buildIncident(id: string) {
     const y = groundAt(world, x, z) + 1 + (jumping ? Math.sin((i % 37) / 8 * Math.PI) * 1.25 : 0)
     const yaw = Math.atan2(-(nx - x), nz - z) * 180 / Math.PI
     const flags = (jumping ? 0 : 1) | (i > 100 && i < 450 ? 2 : 0) | (i > 470 && i < 520 ? 4 : 0)
-    frames.push([t, +x.toFixed(2), +y.toFixed(2), +z.toFixed(2), +yaw.toFixed(1), +(8 + 6 * Math.sin(t / 900)).toFixed(1), flags, Math.max(4, 20 - Math.floor(i / 60))])
+    frames.push([t, +x.toFixed(2), +y.toFixed(2), +z.toFixed(2), +yaw.toFixed(1), +(8 + 6 * Math.sin(t / 900)).toFixed(1), flags, Math.max(4, 20 - Math.floor(i / 60)), Math.max(7, 19 - Math.floor(i / 90))])
   }
   const otherFrames: number[][] = []
   for (let i = 0; i < 600; i += 2) {
     const t = i * 50
     const [x, z] = path(t), a = t / 1400
     const px = x + Math.cos(a) * 3.2, pz = z + Math.sin(a) * 3.2
-    otherFrames.push([t, +px.toFixed(2), groundAt(world, px, pz) + 1, +pz.toFixed(2), +(Math.atan2(-(x - px), z - pz) * 180 / Math.PI).toFixed(1), 5, 3, 20])
+    otherFrames.push([t, +px.toFixed(2), groundAt(world, px, pz) + 1, +pz.toFixed(2), +(Math.atan2(-(x - px), z - pz) * 180 / Math.PI).toFixed(1), 5, 3, 20, 20])
   }
-  const events: any[] = [[2000, 'cmd', '/spawn', ''], [5200, 'tp', 'command', ''], [7000, 'break', 'oak_log', ''], [7400, 'place', 'cobblestone', ''], [15500, 'hurt', 4.5, 'Steve_PvP'], [22000, 'flag', row.check, row.points]]
+  const events: any[] = [[2000, 'cmd', '/spawn', ''], [5200, 'tp', 'command', ''], [7000, 'swing', '', ''], [7000, 'break', 'oak_log', ''], [7400, 'swing', '', ''], [7400, 'place', 'cobblestone', ''], [15500, 'hurt', 4.5, 'Steve_PvP'], [22000, 'flag', row.check, row.points]]
   for (let t = 9000; t < 24000; t += 380) {
     events.push([t, 'swing', '', ''])
     if (t % 3 === 0 || t > 21000) events.push([t + 10, 'hit', +(2.6 + Math.random() * (t > 21000 ? 1.4 : 0.4)).toFixed(2), 'Steve_PvP'])
   }
   events.sort((a, b) => a[0] - b[0])
+  // the full survival HUD: armour, both hands, the nine hotbar slots and which one is selected
+  const hotbar = ['diamond_sword*', 'iron_axe', 'bow', 'golden_apple', 'cooked_beef', 'oak_planks', 'cobblestone', 'water_bucket', 'ender_pearl']
+  const armour = ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots']
+  const hold = (slot: number, off: string) => [...armour, hotbar[slot], off, ...hotbar, String(slot)]
+  let xs = frames.map(f => f[1]), zs = frames.map(f => f[3])
+  const vol = world === 'world_nether' ? null : genVolume(world, Math.round((Math.min(...xs) + Math.max(...xs)) / 2), Math.round((Math.min(...zs) + Math.max(...zs)) / 2),
+    { x0: Math.min(...xs) - 4, x1: Math.max(...xs) + 4, z0: Math.min(...zs) - 4, z1: Math.max(...zs) + 4 })
+  if (vol) {
+    // the block broken at 7.0s and the cobblestone placed at 7.4s, in front of the player
+    const [bx, bz] = path(7000).map(v => Math.round(v))
+    const by = groundAt(world, bx + 2, bz) + 1
+    vol.changes.push([7000, bx + 2, by, bz, 'minecraft:oak_log[axis=y]', 'minecraft:air'], [7400, bx + 2, by, bz + 1, 'minecraft:air', 'minecraft:cobblestone'])
+    const W = vol.size[0], D = vol.size[2], grid = new Uint16Array(vol.raw.buffer)
+    const at = (x: number, y: number, z: number) => ((y - vol.origin[1]) * D + (z - vol.origin[2])) * W + (x - vol.origin[0])
+    let cobble = vol.palette.indexOf('minecraft:cobblestone')
+    if (cobble < 0) { cobble = vol.palette.length; vol.palette.push('minecraft:cobblestone') }
+    grid[at(bx + 2, by, bz)] = 0
+    grid[at(bx + 2, by, bz + 1)] = cobble
+  }
+  xs = zs = []
   const tracks = {
-    v: 2, flagAt: 22000,
-    equip: [[0, ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots', 'diamond_sword*', 'shield']],
-      [6800, ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots', 'iron_axe', 'shield']],
-      [8800, ['iron_helmet', 'diamond_chestplate*', 'iron_leggings', 'netherite_boots', 'diamond_sword*', 'totem_of_undying']]],
-    others: [{ u: 'test-other', n: 'Steve_PvP', frames: otherFrames, equip: [[0, ['netherite_helmet', 'netherite_chestplate', '', 'golden_boots', 'netherite_sword*', '']]], events: Array.from({ length: 20 }, (_, n) => [10000 + n * 700, 'swing', '', '']) }],
+    v: 2, flagAt: 22000, skin: '', slim: false, vol,
+    equip: [[0, hold(0, 'shield')], [6800, hold(1, 'shield')], [7250, hold(6, 'shield')], [8800, hold(0, 'totem_of_undying')], [16000, hold(3, 'totem_of_undying')], [16700, hold(0, 'totem_of_undying')]],
+    others: [{ u: '9a2f4c11-0b7e-4d2a-8c55-3e1f0a6b7d21', n: 'Steve_PvP', skin: '', slim: false, frames: otherFrames,
+      equip: [[0, ['netherite_helmet', 'netherite_chestplate', 'diamond_leggings', 'golden_boots', 'netherite_sword*', '', 'netherite_sword*', 'bow', 'golden_apple', '', '', '', '', '', '', '0']]],
+      events: Array.from({ length: 20 }, (_, n) => [10000 + n * 700, 'swing', '', '']) }],
   }
   const incident = { ...row, world, frames, events, tracks, ai: row.hasAi ? 'Simulated analysis: reach climbs to 3.9 blocks on the last hits while the swing rhythm stays machine-steady; consistent with Killaura plus Reach.' : null }
   state!.incidents.set(id, incident)

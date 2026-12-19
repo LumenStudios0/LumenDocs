@@ -24,6 +24,7 @@ export function cleanFramesV2(frames, limit = 640) {
     num(frame[0], 0, 120000), round(num(frame[1], -3e7, 3e7), 2), round(num(frame[2], -2048, 4096), 2),
     round(num(frame[3], -3e7, 3e7), 2), round(num(frame[4], -360, 360), 1), round(num(frame[5], -90, 90), 1), num(frame[6], 0, 255),
     ...(frame.length >= 8 ? [round(num(frame[7], 0, 2048), 1)] : []),
+    ...(frame.length >= 9 ? [num(frame[8], 0, 20) | 0] : []),
   ]] : [])
 }
 
@@ -40,8 +41,33 @@ export function cleanEventsV2(events, limit = 400) {
 function cleanEquip(changes) {
   if (!Array.isArray(changes)) return []
   return changes.slice(0, 60).flatMap(change => Array.isArray(change) && Array.isArray(change[1]) ? [[
-    num(change[0], 0, 120000), change[1].slice(0, 6).map(item => str(item, 48)),
+    num(change[0], 0, 120000), change[1].slice(0, 16).map(item => str(item, 48)),
   ]] : [])
+}
+
+const SKIN_URL = /^https?:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]{32,80}$/
+const BLOCK_STATE = /^[a-z0-9_.-]+:[a-z0-9_./-]+(\[[a-z0-9_=,.-]*\])?$/
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+/** Only Mojang's own skin host is kept, so a replay can't make viewers load other sites. */
+function cleanSkin(url) {
+  return typeof url === 'string' && SKIN_URL.test(url) ? url.replace(/^http:/, 'https:') : ''
+}
+
+/** The real blocks around a replay: a block-state palette plus zlib-compressed 16-bit indices. */
+export function cleanVolume(vol) {
+  if (!vol || vol.v !== 1 || !Array.isArray(vol.size) || !Array.isArray(vol.origin) || !Array.isArray(vol.palette)) return null
+  const size = vol.size.map(value => num(value, 1, 96, 1) | 0)
+  if (size.length !== 3 || size[0] * size[1] * size[2] > 96 * 64 * 96) return null
+  const origin = vol.origin.slice(0, 3).map(value => num(value, -30000000, 30000000, 0) | 0)
+  const palette = vol.palette.slice(0, 4096).map(state => typeof state === 'string' && state.length <= 200 && BLOCK_STATE.test(state) ? state : 'minecraft:stone')
+  if (typeof vol.data !== 'string' || vol.data.length > 600000 || !BASE64.test(vol.data)) return null
+  const changes = Array.isArray(vol.changes) ? vol.changes.slice(0, 600).flatMap(change => Array.isArray(change) && change.length >= 6 &&
+    typeof change[4] === 'string' && typeof change[5] === 'string' && BLOCK_STATE.test(change[4]) && BLOCK_STATE.test(change[5]) ? [[
+      num(change[0], 0, 120000) | 0, num(change[1], -30000000, 30000000) | 0, num(change[2], -2048, 2048) | 0, num(change[3], -30000000, 30000000) | 0,
+      change[4].slice(0, 200), change[5].slice(0, 200),
+    ]] : []) : []
+  return { v: 1, origin, size, palette, data: vol.data, biome: str(vol.biome, 40) || 'plains', changes }
 }
 
 /** The parts of a v2 replay that do not fit the old columns. Null for old incidents. */
@@ -52,9 +78,14 @@ export function cleanTracks(incident) {
     const frames = cleanFramesV2(other.frames, 320)
     return frames.length >= 4 ? [{
       u: other.u.toLowerCase(), n: str(other.n, 16), frames, equip: cleanEquip(other.equip), events: cleanEventsV2(other.events, 200),
+      skin: cleanSkin(other.skin), slim: other.slim === true,
     }] : []
   }) : []
-  return { v: 2, flagAt: num(incident.flagAt, 0, 120000, 0), equip: cleanEquip(incident.equip), others }
+  const tracks = { v: 2, flagAt: num(incident.flagAt, 0, 120000, 0), equip: cleanEquip(incident.equip), others,
+    skin: cleanSkin(incident.skin), slim: incident.slim === true }
+  const vol = cleanVolume(incident.vol)
+  if (vol) tracks.vol = vol
+  return tracks
 }
 
 export function falseFlagStatements(env, server, now, falseFlags) {
