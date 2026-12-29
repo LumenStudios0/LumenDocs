@@ -9,8 +9,9 @@ const tiers = [
 const idPattern = /^\d{5,22}$/
 const productPattern = /^[A-Za-z0-9_.-]{1,64}$/
 
+// Everything they own, also what they bought on LumenHost: its dashboard runs on this Worker too.
 export async function activeOwnership(env, id) {
-  const result = await licensingRequest(env, `/customers/${encodeURIComponent(id)}`)
+  const result = await licensingRequest(env, `/customers/${encodeURIComponent(id)}?shop=all`)
   if (result.status === 404 && result.data?.detail === 'Customer account not found') return []
   const data = result.data
   if (!result.ok || data?.customerDiscordId !== id || !Array.isArray(data.products) ||
