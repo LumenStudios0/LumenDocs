@@ -241,6 +241,25 @@ async function latestGladiatorBuild(env) {
   ).first()
 }
 
+// Builds can also be stored on the licensing server (releases/gladiator/<version>.jar), which only answers with our token.
+async function licensingBuildRequest(env, path, timeout) {
+  if (!env.LICENSE_API_URL || !env.LICENSE_ADMIN_API_TOKEN) return null
+  const url = new URL(`/v1/admin/releases/gladiator${path}`, env.LICENSE_API_URL)
+  if (url.protocol !== 'https:') return null
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${env.LICENSE_ADMIN_API_TOKEN}` }, redirect: 'manual', signal: AbortSignal.timeout(timeout),
+  })
+  return response.ok ? response : null
+}
+
+async function licensingBuild(env) {
+  try {
+    const build = await (await licensingBuildRequest(env, '', 10000))?.json()
+    return build && /^\d+(\.\d+){1,3}$/.test(build.version) && /^[0-9a-f]{64}$/.test(build.sha256) &&
+      Number.isInteger(build.size) && build.size > 0 ? build : null
+  } catch { return null }
+}
+
 export async function gladiatorServerRoute(request, env, origin, rest, deps, server, ownedPluginIds, incidentFeatures) {
   const send = (payload, status = 200) => deps.respond(payload, status, origin)
   if (rest === '/ai') {
@@ -266,11 +285,24 @@ export async function gladiatorServerRoute(request, env, origin, rest, deps, ser
     const owned = await ownedPluginIds(env, server.owner_id).catch(() => null)
     if (!owned) return send({ error: 'Your licence could not be checked right now. Try again later.' }, 503)
     if (!owned.has('gladiator')) return send({ error: 'This server owner no longer has an active Gladiator licence.' }, 403)
-    const build = await latestGladiatorBuild(env)
+    let build = await latestGladiatorBuild(env)
+    const hosted = await licensingBuild(env)
+    const useHosted = Boolean(hosted && (!build || compareVersions(hosted.version, build.version) > 0))
+    if (useHosted) build = hosted
     if (!build) return send({ error: 'No Gladiator build is published yet.' }, 404)
     if (rest === '/update') {
       const current = new URL(request.url).searchParams.get('v') || '0'
       return send({ newer: compareVersions(build.version, current) > 0, version: build.version, sha256: build.sha256, size: build.size })
+    }
+    if (useHosted) {
+      const file = await licensingBuildRequest(env, `/${build.version}/file`, 60000).catch(() => null)
+      if (!file?.body) return send({ error: 'The new build could not be loaded right now. Try again later.' }, 503)
+      return new Response(file.body, {
+        headers: {
+          'Content-Type': 'application/java-archive', 'Content-Length': String(build.size), 'Cache-Control': 'private, no-store',
+          'X-Checksum-Sha256': build.sha256, 'X-Content-Type-Options': 'nosniff',
+        },
+      })
     }
     let index = 0
     const stream = new ReadableStream({
