@@ -2,6 +2,17 @@ name: Build private plugin downloads
 
 on:
   workflow_dispatch:
+    inputs:
+      product:
+        description: "product_key of one plugin, or all"
+        default: "all"
+        required: true
+  # Publishing one plugin: change .github/plugin-release.json. Only the plugin named there is built.
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/plugin-release.json"
 
 permissions:
   contents: read
@@ -24,7 +35,20 @@ jobs:
           node-version: 22
       - run: node --test scripts/plugin-build.test.mjs
       - id: config
-        run: node scripts/build-plugin-downloads.mjs matrix >> "$GITHUB_OUTPUT"
+        env:
+          ONLY: ${{ inputs.product }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            ONLY=$(node -p 'JSON.parse(require("node:fs").readFileSync(".github/plugin-release.json", "utf8")).product_key')
+          fi
+          export ONLY
+          node scripts/build-plugin-downloads.mjs matrix > "$RUNNER_TEMP/matrix.txt"
+          node --input-type=commonjs -e '
+            const all = JSON.parse(require("node:fs").readFileSync(process.env.RUNNER_TEMP + "/matrix.txt", "utf8").trim().replace(/^products=/, ""));
+            const picked = process.env.ONLY === "all" ? all : all.filter(product => product.product_key === process.env.ONLY);
+            if (!picked.length) { console.error("Unknown product key"); process.exit(1); }
+            console.log("products=" + JSON.stringify(picked));
+          ' >> "$GITHUB_OUTPUT"
 
   build:
     needs: configure
