@@ -207,6 +207,7 @@ export async function mountReplay(container, { incident, chunks = [], graphics =
           <button data-tog="aim" title="Aim line (G)">Aim line</button>
           <button data-tog="trail" title="Movement trail (T)">Trail</button>
           <button data-tog="names" title="Name tags (N)">Names</button>
+          <button data-tog="bright" title="Full bright (B)">Full bright</button>
           <button data-act="flag" title="Jump to the flag (M)">⚑ Flag</button>
           <button data-act="graphics" title="Switch between Minecraft and simple graphics">Graphics</button>
           <button data-act="record" title="Export video">Export video</button>
@@ -226,6 +227,7 @@ export async function mountReplay(container, { incident, chunks = [], graphics =
             <tr><td><kbd>W A S D</kbd> <kbd>Q E</kbd></td><td>Move the free camera (Shift = faster)</td></tr>
             <tr><td>Drag · Wheel</td><td>Look / orbit · Zoom</td></tr>
             <tr><td><kbd>H</kbd> <kbd>G</kbd> <kbd>T</kbd> <kbd>N</kbd></td><td>Hitboxes, aim line, trail, names</td></tr>
+            <tr><td><kbd>B</kbd></td><td>Full bright, for caves and night</td></tr>
             <tr><td><kbd>M</kbd> · <kbd>Home</kbd> <kbd>End</kbd></td><td>Jump to flag · start / end</td></tr>
             <tr><td><kbd>F</kbd> · <kbd>Esc</kbd></td><td>Fullscreen · close this</td></tr>
           </table>
@@ -660,7 +662,7 @@ export async function mountReplay(container, { incident, chunks = [], graphics =
   // ---------------------------------------------------------------- state
   const state = {
     t: Math.max(0, flagAt - 8000), playing: true, speed: 1, cam: 'follow', focus: 0,
-    hitboxes: true, aim: true, trail: true, names: true,
+    hitboxes: true, aim: true, trail: true, names: true, bright: false,
     orbit: { yaw: 35, pitch: 25, dist: 7 }, followDist: 4.2,
     free: { x: center.x, y: center.y + 8, z: center.z - 8, yaw: 0, pitch: 30 }, keys: new Set(),
   }
@@ -727,6 +729,7 @@ export async function mountReplay(container, { incident, chunks = [], graphics =
   function toggle(name) {
     state[name] = !state[name]
     root.querySelectorAll(`[data-tog="${name}"]`).forEach(button => button.classList.toggle('on', state[name]))
+    if (name === 'bright') mcWorld?.setBright(state.bright)
   }
   function setSpeed(speed) { state.speed = speed; speedSelect.value = String(speed) }
   function togglePlay() {
@@ -743,6 +746,7 @@ export async function mountReplay(container, { incident, chunks = [], graphics =
   graphicsButton.textContent = mc ? 'Simple graphics' : 'Minecraft graphics'
   graphicsButton.addEventListener('click', () => { setMcConsent(mc ? 'no' : 'yes'); remount?.() })
   if (!remount) graphicsButton.remove()
+  if (!mcWorld) $('[data-tog="bright"]').remove() // the simple graphics have no darkness
   const help = $('.glr-help')
   $('[data-act="help"]').addEventListener('click', () => help.classList.toggle('show'))
   help.addEventListener('click', () => help.classList.remove('show'))
@@ -821,7 +825,7 @@ export async function mountReplay(container, { incident, chunks = [], graphics =
       ',': () => { state.playing = false; seek(Math.round(state.t / 50) * 50 - 50) }, '.': () => { state.playing = false; seek(Math.round(state.t / 50) * 50 + 50) },
       '[': () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(state.speed) - 1)]), ']': () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(state.speed) + 1)]),
       1: () => setCam('pov'), 2: () => setCam('follow'), 3: () => setCam('orbit'), 4: () => setCam('free'),
-      h: () => toggle('hitboxes'), g: () => toggle('aim'), t: () => toggle('trail'), n: () => toggle('names'),
+      h: () => toggle('hitboxes'), g: () => toggle('aim'), t: () => toggle('trail'), n: () => toggle('names'), b: () => toggle('bright'),
       m: () => seek(flagAt - 2000), home: () => seek(0), end: () => seek(duration), f: toggleFull,
       '?': () => help.classList.toggle('show'), escape: () => help.classList.remove('show'),
     }

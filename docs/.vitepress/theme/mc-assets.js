@@ -278,19 +278,21 @@ function diffuse(n) { return Math.min(1, n[0] * n[0] * 0.6 + n[1] * n[1] * ((3 +
 
 /** Growable vertex buffer: position, uv, colour. */
 class Buffers {
-  constructor() { this.size = 4096; this.n = 0; this.pos = new Float32Array(this.size * 3); this.uv = new Float32Array(this.size * 2); this.col = new Float32Array(this.size * 3); this.flip = [] }
+  constructor() { this.size = 4096; this.n = 0; this.pos = new Float32Array(this.size * 3); this.uv = new Float32Array(this.size * 2); this.col = new Float32Array(this.size * 3); this.lit = new Float32Array(this.size); this.flip = [] }
   grow() {
     this.size *= 2
-    const pos = new Float32Array(this.size * 3), uv = new Float32Array(this.size * 2), col = new Float32Array(this.size * 3)
-    pos.set(this.pos); uv.set(this.uv); col.set(this.col)
-    this.pos = pos; this.uv = uv; this.col = col
+    const pos = new Float32Array(this.size * 3), uv = new Float32Array(this.size * 2), col = new Float32Array(this.size * 3), lit = new Float32Array(this.size)
+    pos.set(this.pos); uv.set(this.uv); col.set(this.col); lit.set(this.lit)
+    this.pos = pos; this.uv = uv; this.col = col; this.lit = lit
   }
-  vertex(x, y, z, u, v, r, g, b) {
+  /** lit: how much of the colour is light (0..1), so full bright can take it out again. */
+  vertex(x, y, z, u, v, r, g, b, lit = 1) {
     if (this.n >= this.size) this.grow()
     const i = this.n++
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z
     this.uv[i * 2] = u; this.uv[i * 2 + 1] = v
     this.col[i * 3] = r; this.col[i * 3 + 1] = g; this.col[i * 3 + 2] = b
+    this.lit[i] = lit
   }
   geometry(THREE) {
     if (!this.n) return null
@@ -298,6 +300,7 @@ class Buffers {
     geometry.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, this.n * 3), 3))
     geometry.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(0, this.n * 2), 2))
     geometry.setAttribute('color', new THREE.BufferAttribute(this.col.slice(0, this.n * 3), 3))
+    geometry.userData.lit = this.lit.slice(0, this.n)
     const quads = this.n / 4
     const index = quads * 4 > 65535 ? new Uint32Array(quads * 6) : new Uint16Array(quads * 6)
     for (let q = 0; q < quads; q++) {
@@ -810,8 +813,8 @@ class Minecraft {
               light = sum / count
               if (v === 0) ao0 = ao * light; else if (v === 1) ao1 = ao * light; else if (v === 2) ao2 = ao * light; else ao3 = ao * light
             } else light = lightAt(x, y, z)
-            const k = q.shade * ao * brightness(light)
-            buffer.vertex(x + px, y + py, z + pz, q.uv[v * 2], q.uv[v * 2 + 1], (tint ? tint[0] : 1) * k, (tint ? tint[1] : 1) * k, (tint ? tint[2] : 1) * k)
+            const lit = brightness(light), k = q.shade * ao * lit
+            buffer.vertex(x + px, y + py, z + pz, q.uv[v * 2], q.uv[v * 2 + 1], (tint ? tint[0] : 1) * k, (tint ? tint[1] : 1) * k, (tint ? tint[2] : 1) * k, lit)
           }
           buffer.flip.push(q.edge && ao0 + ao2 < ao1 + ao3)
         }
@@ -827,9 +830,9 @@ class Minecraft {
         if (n === 'edge' || (n && (n.fluid === e.fluid || (n.opaque && dir !== 1) || (dir === 1 && n.opaque)))) continue
         const pts = faceCorners(dir, [0, 0, 0], [1, height, 1])
         const light = e.fluid === 'lava' ? 15 : lightAt(x + DIRS[dir][0], y + DIRS[dir][1], z + DIRS[dir][2])
-        const k = FACE_SHADE[dir] * brightness(light)
+        const lit = brightness(light), k = FACE_SHADE[dir] * lit
         const uvs = dir < 2 ? [[0, 0], [0, 1], [1, 1], [1, 0]] : [[0, 1 - height], [0, 1], [1, 1], [1, 1 - height]]
-        for (let v = 0; v < 4; v++) buffer.vertex(x + pts[v][0], y + pts[v][1], z + pts[v][2], uvs[v][0], 1 - uvs[v][1], color[0] * k, color[1] * k, color[2] * k)
+        for (let v = 0; v < 4; v++) buffer.vertex(x + pts[v][0], y + pts[v][1], z + pts[v][2], uvs[v][0], 1 - uvs[v][1], color[0] * k, color[1] * k, color[2] * k, lit)
         buffer.flip.push(false)
       }
     }
@@ -873,11 +876,25 @@ class Minecraft {
         dynamic.push({ from: span.from, to: span.to, meshes })
       }
     }
+    let bright = false
     return {
       group,
+      /** Full bright: everything as if it stood in daylight. Shading and block tints stay. */
+      setBright(on) {
+        if (on === bright) return
+        bright = on
+        for (const mesh of group.children) {
+          const color = mesh.geometry.getAttribute('color'), lit = mesh.geometry.userData.lit
+          for (let i = 0; i < lit.length; i++) {
+            const f = on ? 1 / lit[i] : lit[i]
+            color.array[i * 3] *= f; color.array[i * 3 + 1] *= f; color.array[i * 3 + 2] *= f
+          }
+          color.needsUpdate = true
+        }
+      },
       update(t) { for (const d of dynamic) { const on = t >= d.from && t < d.to; for (const m of d.meshes) m.visible = on } },
       /** 0..1 brightness at a world position, for lighting players. */
-      brightnessAt(wx, wy, wz) { return brightness(lightAt(Math.floor(wx - origin[0]), Math.floor(wy - origin[1] + 0.5), Math.floor(wz - origin[2]))) },
+      brightnessAt(wx, wy, wz) { return bright ? 1 : brightness(lightAt(Math.floor(wx - origin[0]), Math.floor(wy - origin[1] + 0.5), Math.floor(wz - origin[2]))) },
       /** Ground height under a world x/z, or null. */
       groundAt(wx, wy, wz) {
         const x = Math.floor(wx - origin[0]), z = Math.floor(wz - origin[2])
