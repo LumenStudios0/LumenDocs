@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import worker from '../worker/chat.js'
-import { ROLES } from '../shared/permissions.mjs'
+import { ROLES, SUPPORT_LICENSE_PERMISSIONS } from '../shared/permissions.mjs'
 import { runCommunityExpansionChecks } from '../worker/community-expansion.js'
 
 const origin = 'https://lumenstudio.fyi'
@@ -29,7 +29,7 @@ async function tokenFor(id, name) {
 
 function createD1() {
   const sqlite = new DatabaseSync(':memory:')
-  const migrations = Promise.all(['0001_community.sql', '0002_ticket_routing.sql', '0003_community_forum.sql', '0004_website_access.sql', '0005_member_registration.sql', '0006_community_expansion.sql', '0007_product_tools.sql', '0010_trial_duration.sql', '0011_staff_docs_permissions.sql', '0012_staff_operations.sql', '0013_staff_license_keys.sql', '0014_loyalty_subclients.sql', '0015_member_profiles.sql', '0016_public_member_profiles.sql', '0017_profile_badges.sql', '0018_profile_customization.sql', '0019_support_roles.sql', '0020_coupon_rewards.sql', '0021_staff_progression.sql', '0023_coupon_operations.sql', '0024_coupon_scope.sql', '0025_coupon_discount_range.sql', '0050_discord_role_mapping.sql'].map(
+  const migrations = Promise.all(['0001_community.sql', '0002_ticket_routing.sql', '0003_community_forum.sql', '0004_website_access.sql', '0005_member_registration.sql', '0006_community_expansion.sql', '0007_product_tools.sql', '0010_trial_duration.sql', '0011_staff_docs_permissions.sql', '0012_staff_operations.sql', '0013_staff_license_keys.sql', '0014_loyalty_subclients.sql', '0015_member_profiles.sql', '0016_public_member_profiles.sql', '0017_profile_badges.sql', '0018_profile_customization.sql', '0019_support_roles.sql', '0020_coupon_rewards.sql', '0021_staff_progression.sql', '0023_coupon_operations.sql', '0024_coupon_scope.sql', '0025_coupon_discount_range.sql', '0050_discord_role_mapping.sql', '0054_support_discord_roles.sql'].map(
     name => readFile(new URL(`../worker/migrations/community/${name}`, import.meta.url), 'utf8'),
   ))
   const pointsMigrations = Promise.all(['0027_lumen_points.sql', '0028_lumen_points_backfill.sql', '0029_lumen_points_shop.sql', '0030_staff_member_points.sql', '0031_points_notifications.sql', '0032_points_catalog_prices.sql',   '0033_member_welcome_points.sql', '0034_coupon_all_resources.sql'].map(
@@ -131,14 +131,12 @@ test('support hierarchy enforces safety caps even on legacy saved policies', asy
   const seniorToken = await tokenFor(senior, 'Senior')
   const license = '12345678-1234-1234-1234-123456789012'
   assert.equal((await api(`/admin/licenses/${license}/key`, 'GET', undefined, juniorToken)).status, 403)
-  assert.equal((await api('/admin/licenses', 'POST', { customerDiscordId: customerId }, supportToken)).status, 403)
   assert.equal((await api(`/admin/licenses/${license}/revoke`, 'POST', {}, supportToken)).status, 403)
   assert.equal((await api(`/admin/users/${customerId}/ban`, 'POST', {}, supportToken)).status, 403)
   assert.equal((await api('/admin/website/members', 'GET', undefined, supportToken)).status, 403)
-  assert.equal((await api(`/admin/licenses/${license}/suspend`, 'POST', {}, seniorToken)).status, 403)
   assert.equal((await api('/admin/website/members', 'GET', undefined, seniorToken)).status, 403)
   assert.equal((await api('/admin/website/roles/support_team', 'PUT', {
-    permissions: ['licenses.grant'], revision: 1,
+    permissions: ['licenses.revoke'], revision: 1,
   })).status, 403)
 })
 
@@ -173,13 +171,15 @@ test('legacy split permissions are applied until the policy is explicitly edited
     .run(JSON.stringify(['dashboard.view', 'customers.view', 'tickets.reply', 'licenses.grant']))
   let permissions = (await (await api('/auth/me', 'GET', undefined, support)).json()).user.permissions
   assert.ok(permissions.includes('customers.hold') && permissions.includes('tickets.escalate'))
-  assert.ok(!permissions.includes('licenses.grant'))
+  // Everyone in support creates, pauses and moves licenses; the older policy gains those rights once.
+  for (const id of SUPPORT_LICENSE_PERMISSIONS) assert.ok(permissions.includes(id), id)
   assert.equal((await api('/admin/website/roles/support_team', 'PUT', {
     permissions: ['dashboard.view', 'customers.view', 'tickets.reply'], revision: 1,
   })).status, 200)
   permissions = (await (await api('/auth/me', 'GET', undefined, support)).json()).user.permissions
   assert.ok(!permissions.includes('customers.hold') && !permissions.includes('tickets.escalate'))
-  assert.equal(db.sqlite.prepare("SELECT policy_version FROM website_role_permissions WHERE role_id='support_team'").get().policy_version, 2)
+  assert.equal(db.sqlite.prepare("SELECT policy_version FROM website_role_permissions WHERE role_id='support_team'").get().policy_version, 3)
+  assert.ok(!permissions.includes('licenses.grant'))
 })
 
 test('senior support can grant and revoke with key-free audit records', async t => {
@@ -1173,7 +1173,8 @@ test('preset roles enforce strict assignment hierarchy, protected owner and curr
   assert.equal((await assign(target, 'made-up-role')).status, 400)
   const sameToken = await (await api('/auth/me', 'GET', undefined, tokens[0])).json()
   assert.equal(sameToken.user.role, 'support_team')
-  assert.equal(sameToken.user.permissions.includes('licenses.grant'), false)
+  assert.equal(sameToken.user.permissions.includes('licenses.grant'), true)
+  assert.equal(sameToken.user.permissions.includes('licenses.revoke'), false)
   const guest = await tokenFor('223456789012345699', 'Guest')
   assert.equal((await api('/admin/website/members', 'GET', undefined, guest)).status, 403)
   assert.equal((await api('/auth/me', 'GET', undefined, guest)).status, 200)
@@ -1264,7 +1265,7 @@ test('guest and client permission toggles enforce new requests without removing 
   }
 })
 
-test('support cannot grant licenses or change IPs and saved permissions are enforced', async t => {
+test('support creates licenses and changes IPs until saved permissions take that away', async t => {
   const { api, assign } = await accessFixture(t)
   const id = '323456789012345680'
   const support = await tokenFor(id, 'Support')
@@ -1278,8 +1279,8 @@ test('support cannot grant licenses or change IPs and saved permissions are enfo
     ['/admin/licenses', 'POST', { productId: 'shards', customerDiscordId: customerId }],
     [`/admin/licenses/${licenseId}/ips`, 'POST', { ipAddress: '203.0.113.8' }],
     [`/admin/licenses/${licenseId}/ips?ipAddress=203.0.113.8`, 'DELETE'],
-  ]) assert.equal((await api(path, method, body, support)).status, 403)
-  assert.equal(forwarded.length, 0)
+  ]) assert.equal((await api(path, method, body, support)).status, 200)
+  assert.equal(forwarded.length, 3)
   assert.equal((await api('/admin/plugins/plugin', 'DELETE', undefined, support)).status, 403)
   assert.equal((await api('/admin/products/product/plugins/plugin', 'DELETE', undefined, support)).status, 403)
   const preset = ROLES.find(role => role.id === 'support_team')
@@ -1877,7 +1878,7 @@ test('trial approvals protect paid ownership, require grants permission, and loc
   t.after(() => { globalThis.fetch = originalFetch })
   await assign(supportId, 'support_team')
   const permissions = ROLES.find(role => role.id === 'support_team').permissions.filter(permission => permission !== 'licenses.grant')
-  db.sqlite.prepare('INSERT INTO website_role_permissions (role_id,permissions) VALUES (?,?)').run('support_team', JSON.stringify(permissions))
+  db.sqlite.prepare('INSERT INTO website_role_permissions (role_id,permissions,policy_version) VALUES (?,?,3)').run('support_team', JSON.stringify(permissions))
   let owned = true
   let active = true
   let grants = 0
@@ -1991,4 +1992,57 @@ test('community staff quotas separate reads and writes while customer reads do n
   assert.equal(keys.write.at(-1), `admin:${staffId}`)
   assert.equal(keys.read.at(-1), `admin:${staffId}`)
   assert.equal(keys.read[0], `community-read:${customerId}`)
+})
+
+test('the bot acts with exactly the rights the member has on the website', async t => {
+  const { db, config } = await accessFixture(t)
+  const gateway = { ...config, BOT_INBOUND_TOKEN: 'bot-gateway-test-token' }
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  const upstream = []
+  globalThis.fetch = async (url, options) => {
+    upstream.push([options?.method || 'GET', String(url)])
+    return Response.json({ licenses: [], licenseKey: 'secret-key-never-audited' })
+  }
+  const act = (id, roleIds, method, path, body, token = 'bot-gateway-test-token') => worker.fetch(new Request('https://worker.example/api/bot/act', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user: { id, username: 'member' }, roleIds, method, path, ...(body ? { body } : {}) }),
+  }), gateway)
+  const roles = { junior: '1571571213065650356', support: '1525587733714829493', senior: '1571420588357066823' }
+  const license = '12345678-1234-1234-1234-123456789012'
+  const grant = { customerDiscordId: customerId }
+
+  assert.equal((await act('222222222222222221', [roles.junior], 'GET', '/auth/me', undefined, 'wrong')).status, 401)
+  for (const [index, role] of ['junior', 'support', 'senior'].entries()) {
+    const id = `22222222222222222${index}`
+    const me = await (await act(id, [roles[role]], 'GET', '/auth/me')).json()
+    for (const permission of SUPPORT_LICENSE_PERMISSIONS) assert.ok(me.user.permissions.includes(permission), `${role} ${permission}`)
+    assert.equal((await act(id, [roles[role]], 'POST', '/admin/licenses', grant)).status, 200, role)
+    assert.equal((await act(id, [roles[role]], 'POST', `/admin/licenses/${license}/suspend`, {})).status, 200, role)
+    assert.equal((await act(id, [roles[role]], 'POST', `/admin/licenses/${license}/revoke`, {})).status, role === 'senior' ? 200 : 403, role)
+  }
+
+  const before = upstream.length
+  assert.equal((await act('222222222222222229', [], 'POST', '/admin/licenses', grant)).status, 403)
+  // Someone who lost the support role in Discord loses the rights with it.
+  assert.equal((await act('222222222222222220', [], 'POST', '/admin/licenses', grant)).status, 403)
+  assert.equal(db.sqlite.prepare('SELECT role_id FROM website_members WHERE discord_id=?').get('222222222222222220').role_id, null)
+  // Out of reach, even for the owner: roles, settings, the bot itself, and paths that try to climb out.
+  for (const [method, path] of [['PUT', '/admin/website/settings'], ['PUT', `/admin/website/members/${customerId}/role`], ['GET', '/admin/bot/config'],
+    ['DELETE', `/admin/users/${customerId}`], ['GET', '/admin/licenses/../website/members'], ['GET', '/admin/licenses?x=1'], ['GET', '/bot/act'], ['POST', '/admin/products']]) {
+    assert.equal((await act(staffId, [], method, path, method === 'GET' ? undefined : {})).status, 404, path)
+  }
+  assert.equal(upstream.length, before)
+})
+
+test('a role given by hand survives a member without Discord roles', async t => {
+  const { db, config, assign } = await accessFixture(t)
+  const id = '222222222222222228'
+  await assign(id, 'support_team')
+  const response = await worker.fetch(new Request('https://worker.example/bot/act', {
+    method: 'POST', headers: { Authorization: 'Bearer bot-gateway-test-token' },
+    body: JSON.stringify({ user: { id, username: 'member' }, roleIds: [], method: 'GET', path: '/auth/me' }),
+  }), { ...config, BOT_INBOUND_TOKEN: 'bot-gateway-test-token' })
+  assert.ok((await response.json()).user.permissions.includes('licenses.grant'))
+  assert.equal(db.sqlite.prepare('SELECT role_id FROM website_members WHERE discord_id=?').get(id).role_id, 'support_team')
 })

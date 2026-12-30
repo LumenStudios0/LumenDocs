@@ -1,4 +1,4 @@
-import { MEMBER_PERMISSIONS, PERMISSIONS, ROLES } from '../shared/permissions.mjs'
+import { MEMBER_PERMISSIONS, PERMISSIONS, ROLES, SUPPORT_LICENSE_PERMISSIONS } from '../shared/permissions.mjs'
 import { ensurePointsAccount } from './points-account.js'
 
 const DISCORD = 'https://discord.com/api/v10'
@@ -63,6 +63,8 @@ export async function rolePolicies(env) {
     }
     if (saved && (saved.policy_version || 0) < 2 && role.id === 'sr_support' &&
         permissions.includes('licenses.revoke') && !permissions.includes('licenses.delete')) permissions.push('licenses.delete')
+    // Saved before support got its license permissions: add them once, a later save decides for itself.
+    if (saved && (saved.policy_version || 0) < 3 && cappedRoles.has(role.id)) permissions.push(...SUPPORT_LICENSE_PERMISSIONS.filter(id => !permissions.includes(id)))
     return { ...role, permissions: role.rank < 2 ? permissions.filter(id => MEMBER_PERMISSIONS.includes(id))
       : permissions.filter(id => roleAllows(role, id)), allowedPermissions: PERMISSIONS.map(p => p.id).filter(id =>
         role.rank < 2 ? MEMBER_PERMISSIONS.includes(id) : roleAllows(role, id)), revision: saved?.revision || 0 }
@@ -102,20 +104,28 @@ export async function rememberMember(user, env) {
 // a staff member picked by hand (role_source = NULL/'manual') and never demotes someone
 // to 'guest' just because none of their current roles are mapped - it only fills in or
 // updates an 'auto' assignment, and otherwise leaves bootstrapRole()'s fallback in place.
-export async function syncMemberRoleFromDiscord(id, env) {
-  if (!env.COMMUNITY_DB || !env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) return
+// The bot already knows someone's roles and passes them as knownRoles. Then it is certain, so an automatic role
+// also ends when its Discord role is gone: whoever leaves support can no longer create licenses.
+export async function syncMemberRoleFromDiscord(id, env, knownRoles) {
+  if (!env.COMMUNITY_DB || !knownRoles && (!env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID)) return
   if (id === OWNER_DISCORD_ID) return
   const mapping = (await env.COMMUNITY_DB.prepare('SELECT discord_role_id, website_role_id FROM website_discord_roles').all()).results || []
   if (!mapping.length) return
 
-  const response = await fetch(`${DISCORD}/guilds/${env.DISCORD_GUILD_ID}/members/${id}`, {
-    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, signal: AbortSignal.timeout(10000),
-  })
-  if (!response.ok) return // not in the server, or Discord hiccuped - leave their access as-is
-  const member = await response.json()
-  const memberRoles = new Set(member.roles || [])
+  let roles = knownRoles
+  if (!roles) {
+    const response = await fetch(`${DISCORD}/guilds/${env.DISCORD_GUILD_ID}/members/${id}`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, signal: AbortSignal.timeout(10000),
+    })
+    if (!response.ok) return // not in the server, or Discord hiccuped - leave their access as-is
+    roles = (await response.json()).roles || []
+  }
+  const memberRoles = new Set(roles)
   const matches = mapping.filter(row => memberRoles.has(row.discord_role_id)).map(row => roleById(row.website_role_id)).filter(Boolean)
-  if (!matches.length) return
+  if (!matches.length) {
+    if (knownRoles) await env.COMMUNITY_DB.prepare("UPDATE website_members SET role_id = NULL, role_source = NULL WHERE discord_id = ? AND role_source = 'auto'").bind(id).run()
+    return
+  }
 
   const best = matches.reduce((top, role) => (role.rank > top.rank ? role : top))
   await env.COMMUNITY_DB.prepare(
@@ -307,8 +317,8 @@ export async function websiteAdminApi(request, env, path, user, access, respond,
     if (access.role !== 'owner' && permissions.some(id => !allows(id))) return send({ error: 'You cannot delegate permissions you do not have.' }, 403)
     statements = [
       db.prepare(`INSERT INTO website_role_permissions(role_id, permissions, revision, policy_version)
-        SELECT ?, ?, 1, 2 WHERE ? = 0 OR EXISTS (SELECT 1 FROM website_role_permissions WHERE role_id = ? AND revision = ?)
-        ON CONFLICT(role_id) DO UPDATE SET permissions=excluded.permissions, revision=website_role_permissions.revision+1, policy_version=2
+        SELECT ?, ?, 1, 3 WHERE ? = 0 OR EXISTS (SELECT 1 FROM website_role_permissions WHERE role_id = ? AND revision = ?)
+        ON CONFLICT(role_id) DO UPDATE SET permissions=excluded.permissions, revision=website_role_permissions.revision+1, policy_version=3
         WHERE website_role_permissions.revision = ?`).bind(role.id, JSON.stringify(permissions), body.revision, role.id, body.revision, body.revision),
       auditStatement(db, user, access, 'role.permissions_changed', role.id, { permissions }),
     ]

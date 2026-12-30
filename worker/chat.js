@@ -15,6 +15,7 @@ import { handleStripeWebhook } from './commission-payments.js'
 import { handleStore } from './store.js'
 import { botAdminApi } from './bot-dashboard.js'
 import { verifyLumenHostToken } from './lumenhost-auth.js'
+import { botGateway } from './bot-gateway.js'
 import { botTicketSync } from './bot-tickets.js'
 
 const jsonHeaders = {
@@ -1130,7 +1131,7 @@ async function adminApi(request, env, origin, path) {
   }
 }
 
-export default {
+const worker = {
   async fetch(request, env, context) {
     const requestUrl = new URL(request.url)
 
@@ -1160,6 +1161,15 @@ export default {
     if (path.startsWith('/bot/tickets/')) {
       // Called by LumenCentral directly (bearer token, see bot-tickets.js) - not a signed-in browser.
       return botTicketSync(request, env, path)
+    }
+
+    if (path === '/bot/act') {
+      // The bot acting for the person who used a command, see bot-gateway.js.
+      try { return await botGateway(request, env, { createLoginToken, handle: inner => worker.fetch(inner, env, context) }) }
+      catch (error) {
+        console.error('Bot gateway failed:', error instanceof Error ? error.message : 'Unknown error')
+        return Response.json({ error: 'The website is temporarily unavailable' }, { status: 503 })
+      }
     }
 
     const origin = request.headers.get('Origin') ?? requestUrl.origin
@@ -1379,3 +1389,5 @@ export default {
     ]))
   },
 }
+
+export default worker

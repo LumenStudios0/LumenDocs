@@ -66,10 +66,12 @@ const previousSupport = [
   'audit.view', 'plugins.view', 'tickets.view', 'tickets.reply', 'tickets.manage', 'tickets.alerts',
   'forum.moderate', 'roles.assign',
 ]
-const junior = [...MEMBER_PERMISSIONS, 'staff.docs', 'dashboard.view', 'tickets.view', 'tickets.reply', 'tickets.escalate']
-const support = [...previousSupport.filter(id => !['customers.verify', 'licenses.grant', 'licenses.status', 'licenses.ips', 'roles.assign'].includes(id)),
+// Everyone in support can look up customers and create, pause, extend and move licenses between servers.
+export const SUPPORT_LICENSE_PERMISSIONS = ['customers.view', 'plugins.view', 'licenses.grant', 'licenses.status', 'licenses.ips']
+const junior = [...MEMBER_PERMISSIONS, 'staff.docs', 'dashboard.view', 'tickets.view', 'tickets.reply', 'tickets.escalate', ...SUPPORT_LICENSE_PERMISSIONS]
+const support = [...previousSupport.filter(id => !['customers.verify', 'roles.assign'].includes(id)),
   'customers.hold', 'tickets.escalate', 'coupons.grant', 'points.manage', 'bot.view']
-const senior = [...support, 'customers.verify', 'licenses.grant', 'licenses.revoke', 'licenses.delete']
+const senior = [...support, 'customers.verify', 'licenses.revoke', 'licenses.delete']
 const developer = [...previousSupport.filter(id => id !== 'roles.assign'), 'customers.hold', 'licenses.revoke', 'licenses.delete', 'tickets.escalate', 'coupons.grant', 'plugins.register', 'plugins.manage', 'products.create', 'products.manage',
   'products.link', 'products.unlink', 'issues.manage', 'notifications.manage', 'forum.announce', 'status.manage', 'points.manage', 'bot.view', 'bot.manage']
 export const ROLES = [
