@@ -12,7 +12,7 @@ import { reconcileShopCoupons } from './points-shop.js'
 import { saveLicensePointsChoice } from './license-points.js'
 import { syncRoleLicenses, claimRoleLicensesForMember } from './role-licenses.js'
 import { handleStripeWebhook } from './commission-payments.js'
-import { handleStore } from './store.js'
+import { handleStore, retryStoreLicenses } from './store.js'
 import { botAdminApi } from './bot-dashboard.js'
 import { verifyLumenHostToken } from './lumenhost-auth.js'
 import { botGateway } from './bot-gateway.js'
@@ -1384,6 +1384,7 @@ const worker = {
       cleanupPluginDashboard(env).catch(error => console.error('Plugin dashboard cleanup failed:', error instanceof Error ? error.message : 'Unknown error')),
       cleanupAssistant(env).catch(() => undefined),
       backfillMemberPoints(env).catch(error => console.error('Lumen Points backfill failed:', error instanceof Error ? error.message : 'Unknown error')),
+      retryStoreLicenses(env).catch(error => console.error('Store license retry failed:', error instanceof Error ? error.message : 'Unknown error')),
       syncRoleLicenses(env).catch(error => console.error('Discord role license sync failed:', error instanceof Error ? error.message : 'Unknown error')),
       reconcileShopCoupons(env).catch(error => console.error('Points shop reconciliation failed:', error instanceof Error ? error.message : 'Unknown error')),
     ]))

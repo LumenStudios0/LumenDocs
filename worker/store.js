@@ -1,4 +1,5 @@
 import { buildSubscriptionCheckoutParams, subscriptionRowFromStripeObject } from '../shared/subscriptions.mjs'
+import { activeOwnership } from './loyalty.js'
 
 function requireStripeKey(env) {
   if (!env.STRIPE_SECRET_KEY) throw new Error('Stripe is not configured (STRIPE_SECRET_KEY missing)')
@@ -478,10 +479,28 @@ export async function handleStorePurchaseWebhookEvent(env, event) {
   ).bind(session.id, session.customer || null, priceId, product.name, discordId, session.amount_total ?? null, licenseStatus, licenseDetail, new Date().toISOString()).run()
 }
 
+// A paid purchase whose license could not be granted (licensing service down, or no product ID yet) is
+// tried again by the scheduled job for a week, so nobody is left without what they paid for.
+export async function retryStoreLicenses(env) {
+  const { results = [] } = await env.COMMUNITY_DB.prepare(
+    `SELECT stripe_checkout_session_id AS id, price_id, discord_id FROM store_purchases
+     WHERE license_status IN ('grant_failed', 'unmapped') AND discord_id IS NOT NULL AND created_at > ? ORDER BY created_at LIMIT 10`,
+  ).bind(new Date(Date.now() - 7 * 86400_000).toISOString()).all()
+  for (const row of results) {
+    const productId = licenseProductIds(env)[productByPriceId(row.price_id)?.slug]
+    if (!productId) continue
+    try {
+      // Staff may have granted it by hand meanwhile.
+      if (!(await activeOwnership(env, row.discord_id)).includes(productId)) await grantStoreLicense(env, productId, row.discord_id)
+      await env.COMMUNITY_DB.prepare("UPDATE store_purchases SET license_status = 'granted', license_detail = NULL WHERE stripe_checkout_session_id = ?").bind(row.id).run()
+    } catch (error) {
+      console.error(`Could not grant a store license again (session ${row.id}):`, error instanceof Error ? error.message : 'Unknown error')
+    }
+  }
+}
+
 // Maps our internal plugin slug to the licensing backend's productId. Configured as JSON in the
-// STORE_LICENSE_PRODUCT_IDS Worker var - e.g. '{"gladiator":"prod_abc123","lumen-economy":"prod_def456"}'.
-// Left unmapped on purpose: we don't have read access to the licensing service's product registry
-// from here, so these productIds need to be filled in once from the licensing admin dashboard.
+// STORE_LICENSE_PRODUCT_IDS Worker var - e.g. '{"gladiator":"gladiator","lumen-orders":"lumen-order"}'.
 function licenseProductIds(env) {
   if (!env.STORE_LICENSE_PRODUCT_IDS) return {}
   try {
