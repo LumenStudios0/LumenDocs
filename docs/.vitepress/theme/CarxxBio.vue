@@ -65,7 +65,7 @@ const flagship = [
   {
     name: 'Gladiator',
     tag: 'Flagship · Security',
-    description: 'Server-side anti-cheat and staff tools: 140+ behaviour checks that only alert when several agree, 200+ blocked cheat clients, and a full incident dashboard.',
+    description: 'Server-side anti-cheat and staff tools: 140+ behaviour checks that only alert when several agree, 100+ blocked cheat clients and mods, and a full incident dashboard.',
     href: 'https://lumenstudio.fyi/products/gladiator',
   },
   {

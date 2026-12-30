@@ -10,7 +10,7 @@ Gladiator brings server-side security checks and staff tools together. Many chec
 
 - Modular movement, combat, interaction, anti-ESP, anti-xray, anti-structure, and rate-limit checks.
 - A behaviour check suite of 140+ small detectors (Aimbot, AutoClicker, Scaffold, Hitbox, FastBreak, Inventory, KillAura, AutoTotem, Elytra and BadPackets) that only alert when several detectors agree.
-- Blocked mods: 200+ cheat clients and unfair-advantage mods are kicked (or warned, banned, or queued) by client brand and plugin channels.
+- Blocked mods: over 100 cheat clients and unfair-advantage mods are kicked (or warned, banned, or queued) by client brand and plugin channels.
 - Hooks into other anti-cheats (Vulcan, Grim, Matrix, Spartan, AAC and more) so their flags count toward the same incident as Gladiator's own checks.
 - Runs on Folia as well as Paper/Spigot/Purpur, and supports Minecraft 26.1, 26.2 and 26.3.
 - Ban waves: queue cheaters and ban them together, from a command, the in-game dashboard or the website.
@@ -75,7 +75,7 @@ Switch a whole family off under `checks.<family>.enabled`, or turn off one detec
 
 ## Blocked mods
 
-`blocked-mods` in `anticheat.yml` blocks over 200 mods that give an unfair advantage, in categories: hacked clients, Meteor addons and exploits, xray and ESP, combat cheats, movement cheats, automation bots, freecam and camera, and auto-build printers. Information mods such as minimap and radar mods sit in their own category (`maps-and-radar`) so you can choose whether to allow them.
+`blocked-mods` in `anticheat.yml` blocks over 100 mods that give an unfair advantage, in categories: hacked clients, Meteor addons and exploits, xray and ESP, combat cheats, movement cheats, automation bots, freecam and camera, and auto-build printers. Information mods such as minimap and radar mods sit in their own category (`maps-and-radar`) so you can choose whether to allow them.
 
 - **Response:** `blocked-mods.punishment-type` is `kick` by default. Set it to `alert`, `warn`, `kick`, `temp-ban`, `ban` or `banwave`. A category or a single mod can override it.
 - **Exemptions:** give trusted players `gladiator.bypass.blockedmods` (all rules) or `gladiator.bypass.blockedmods.<key>` for one mod.
@@ -177,7 +177,7 @@ Gladiator ships over 140 small detectors grouped into families: Aimbot, AutoClic
 
 ## Blocked mods
 
-`blocked-mods` in `anticheat.yml` blocks over 200 client mods that give an unfair advantage (hacked clients, xray, auto-clickers, freecam, and similar), sorted into categories. The default response is **kick**, and you can change it globally or per category. Gladiator can only see the client brand and the plugin channels a client registers, so a client that hides both will not be caught.
+`blocked-mods` in `anticheat.yml` blocks over 100 client mods that give an unfair advantage (hacked clients, xray, auto-clickers, freecam, and similar), sorted into categories. The default response is **kick**, and you can change it globally or per category. Gladiator can only see the client brand and the plugin channels a client registers, so a client that hides both will not be caught.
 
 ## Ban wave
 

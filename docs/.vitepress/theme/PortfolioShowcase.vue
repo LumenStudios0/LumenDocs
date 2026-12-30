@@ -7,7 +7,7 @@ const flagship = [
   {
     name: 'Gladiator',
     tag: 'Flagship · Security',
-    description: 'Server-side anti-cheat and staff tools built as one system: 140+ behaviour checks that only alert when several agree, 200+ blocked cheat clients, hooks into other anti-cheats, and a dashboard for every incident.',
+    description: 'Server-side anti-cheat and staff tools built as one system: 140+ behaviour checks that only alert when several agree, 100+ blocked cheat clients and mods, hooks into other anti-cheats, and a dashboard for every incident.',
     href: '/products/gladiator',
     store: 'https://builtbybit.com/resources/gladiator.132519/',
   },

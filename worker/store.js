@@ -131,8 +131,8 @@ const PRODUCTS = [
   {
     slug: 'gladiator', name: 'Gladiator', priceId: 'price_1Ujl0WEwap2ObhdAhebJocOc',
     tagline: 'Catch cheaters before they catch your server off guard.',
-    description: "Gladiator is our flagship anti-cheat: 140+ behavior checks for aimbot, killaura, scaffold, fast-break and more, plus a blocklist of 200+ known cheat clients. It hooks into anti-cheats you might already run (Vulcan, Grim, Matrix, Spartan) so every flag counts toward the same incident, and gives your staff a live dashboard with player profiles, security logs and one-click ban waves.",
-    features: ['140+ behavior checks across movement, combat and packets', 'Blocks 200+ known cheat clients automatically', 'Works alongside Vulcan, Grim, Matrix, Spartan and more', 'Full web + in-game staff dashboard with ban waves'],
+    description: "Gladiator is our flagship anti-cheat: 140+ behavior checks for aimbot, killaura, scaffold, fast-break and more, plus a blocklist of 100+ known cheat clients and mods. It hooks into anti-cheats you might already run (Vulcan, Grim, Matrix, Spartan) so every flag counts toward the same incident, and gives your staff a live dashboard with player profiles, security logs and one-click ban waves.",
+    features: ['140+ behavior checks across movement, combat and packets', 'Spots 100+ known cheat clients and mods', 'Works alongside Vulcan, Grim, Matrix, Spartan and more', 'Full web + in-game staff dashboard with ban waves'],
     price: 1499, bbbPrice: 1607, url: 'https://buy.stripe.com/9B69AT4xpbm564kcNl5J601',
   },
   {
